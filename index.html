@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>JEE Recall OS</title>
+    <meta name="description" content="Active-recall spaced repetition, 1-3-7-21 scheduler, Trap Diary, and JEE mixed quiz coach." />
+    <meta name="theme-color" content="#e8eeff" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="JEE Recall" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <meta property="og:title" content="JEE Recall OS" />
+    <meta property="og:description" content="Active-recall spaced repetition, 1-3-7-21 scheduler, Trap Diary, and JEE mixed quiz coach." />
+    <meta property="og:type" content="website" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      try {
+        var raw = localStorage.getItem('jeeos2');
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && parsed.prefs && parsed.prefs.theme === 'dark') {
+            document.documentElement.classList.add('dark');
+          }
+        }
+      } catch (e) {}
+    </script>
+  </head>
+  <body class="text-slate-900 dark:text-slate-100 antialiased selection:bg-indigo-500/20 selection:text-indigo-950 dark:selection:bg-indigo-400/30 dark:selection:text-white">
+    <!-- Vitra Lab — Liquid Glass Optical Refraction Filter -->
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <defs>
+        <filter id="vitra-refraction" x="-15%" y="-15%" width="130%" height="130%" color-interpolation-filters="sRGB">
+          <feImage href="/displacement-map.png" result="dispMap" preserveAspectRatio="none" />
+          <feDisplacementMap
+            id="vitra-displacement-map"
+            in="SourceGraphic"
+            in2="dispMap"
+            scale="8"
+            xChannelSelector="R"
+            yChannelSelector="G"
+          />
+        </filter>
+      </defs>
+    </svg>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
+

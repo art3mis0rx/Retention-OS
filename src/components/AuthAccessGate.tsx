@@ -1,0 +1,300 @@
+import { useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  Ban,
+  Clock,
+  Flame,
+  LogOut,
+  Moon,
+  Send,
+  ShieldAlert,
+  Sun,
+  UserPlus,
+} from 'lucide-react';
+import type { AccessControlRecord, ExamTarget } from '../types';
+import { GoogleSignInButton } from './GoogleSignInButton';
+import { submitAccessRequest } from '../utils/firestoreSync';
+
+interface AuthAccessGateProps {
+  authReady: boolean;
+  googleUser: User | null;
+  accessLoading: boolean;
+  accessRecord: AccessControlRecord | null;
+  isSigningIn: boolean;
+  isDark: boolean;
+  isMaterialYou: boolean;
+  onToggleTheme: () => void;
+  onGoogleSignIn: () => Promise<void>;
+  onGoogleSignOut: () => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+const EXAM_TARGETS: ExamTarget[] = ['JEE Main', 'JEE Advanced', 'Both'];
+
+export function AuthAccessGate({
+  authReady,
+  googleUser,
+  accessLoading,
+  accessRecord,
+  isSigningIn,
+  isDark,
+  isMaterialYou,
+  onToggleTheme,
+  onGoogleSignIn,
+  onGoogleSignOut,
+  onToast,
+}: AuthAccessGateProps) {
+  const [displayName, setDisplayName] = useState(
+    () => googleUser?.displayName || '',
+  );
+  const [examTarget, setExamTarget] = useState<ExamTarget>(
+    () => accessRecord?.examTarget || 'JEE Main',
+  );
+  const [note, setNote] = useState(() => accessRecord?.note || '');
+  const [submitting, setSubmitting] = useState(false);
+
+  const handleRequestSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!googleUser) return;
+    setSubmitting(true);
+    try {
+      await submitAccessRequest(googleUser, {
+        displayName: displayName.trim() || googleUser.displayName || 'Student',
+        examTarget,
+        note: note.trim(),
+      });
+      onToast('Join request sent to developer');
+    } catch {
+      onToast('Could not submit request. Please try again.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="min-h-dvh w-full flex flex-col items-center justify-center p-4 sm:p-6 relative">
+      {/* Top-right Light / Dark toggle */}
+      <button
+        type="button"
+        onClick={onToggleTheme}
+        aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+        title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+        className="fixed top-4 right-4 z-20 min-h-[42px] min-w-[42px] flex items-center justify-center ui-icon-btn cursor-pointer"
+      >
+        {isDark ? (
+          <Sun className="w-4 h-4 text-amber-300" />
+        ) : (
+          <Moon className="w-4 h-4 ui-accent-text" />
+        )}
+      </button>
+
+      <div className="w-full max-w-md liquid-glass-strong p-6 sm:p-8 space-y-6">
+        {/* Brand Header */}
+        <div className="text-center space-y-2">
+          <div className="w-12 h-12 mx-auto rounded-2xl liquid-glass-inset flex items-center justify-center">
+            <Flame className="w-6 h-6 text-amber-600 dark:text-amber-400" />
+          </div>
+          <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+            JEE{' '}
+            <span
+              className={
+                isMaterialYou
+                  ? 'm3-accent-text'
+                  : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 dark:from-indigo-400 dark:via-violet-400 dark:to-fuchsia-400 bg-clip-text text-transparent'
+              }
+            >
+              Recall OS
+            </span>
+          </h1>
+          <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+            1-3-7-21 Active Recall · Trap Diary · Backlog Tracker
+          </p>
+        </div>
+
+        {/* Loading Auth or Access Status */}
+        {!authReady || (googleUser && accessLoading) ? (
+          <div className="py-8 text-center space-y-2">
+            <div className="w-8 h-8 mx-auto rounded-full border-2 border-indigo-500/30 border-t-indigo-600 dark:border-t-indigo-400 animate-spin" />
+            <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+              Checking account access...
+            </p>
+          </div>
+        ) : !googleUser ? (
+          /* Step 1: Mandatory Sign in with Google */
+          <div className="space-y-5">
+            <div className="rounded-xl liquid-glass-inset p-4 text-xs text-slate-600 dark:text-slate-300 leading-relaxed text-center">
+              Sign in with your Google account to sync your JEE recall vault, submit a join request if you are a new student, and unlock Google Calendar reminders.
+            </div>
+
+            <div className="flex justify-center">
+              <GoogleSignInButton
+                onClick={() => void onGoogleSignIn()}
+                loading={isSigningIn}
+                label="Sign in with Google"
+                className="w-full"
+              />
+            </div>
+          </div>
+        ) : accessRecord?.status === 'blocked' ? (
+          /* Blocked Screen */
+          <div className="space-y-5">
+            <div className="rounded-xl liquid-glass-inset p-5 space-y-3 text-center">
+              <div className="w-11 h-11 mx-auto rounded-xl bg-rose-500/12 flex items-center justify-center text-rose-600 dark:text-rose-400">
+                <Ban className="w-5 h-5" />
+              </div>
+              <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                Access Blocked
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Your account ({googleUser.email}) has been blocked by the developer from accessing JEE Recall OS.
+              </p>
+              {accessRecord.blockReason && (
+                <p className="text-xs font-medium text-rose-700 dark:text-rose-300 rounded-lg bg-rose-500/10 px-3 py-2">
+                  Reason: {accessRecord.blockReason}
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void onGoogleSignOut()}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 ui-btn-secondary px-4 py-2 text-sm font-semibold cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign out
+            </button>
+          </div>
+        ) : accessRecord?.status === 'pending' ? (
+          /* Pending Developer Approval Screen */
+          <div className="space-y-5">
+            <div className="rounded-xl liquid-glass-inset p-5 space-y-3 text-center">
+              <div className="w-11 h-11 mx-auto rounded-xl bg-amber-500/12 flex items-center justify-center text-amber-600 dark:text-amber-400">
+                <Clock className="w-5 h-5" />
+              </div>
+              <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                Waiting for Approval
+              </h2>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Your request to join as <strong className="text-slate-900 dark:text-white">{accessRecord.displayName}</strong> ({googleUser.email}) has been sent to the developer. As soon as they approve you, this page will open automatically.
+              </p>
+              {accessRecord.note && (
+                <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">
+                  &ldquo;{accessRecord.note}&rdquo;
+                </p>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void onGoogleSignOut()}
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 ui-btn-secondary px-4 py-2 text-sm font-semibold cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+              Sign out
+            </button>
+          </div>
+        ) : (
+          /* Request Access Form (new student OR rejected student re-submitting) */
+          <form onSubmit={(e) => void handleRequestSubmit(e)} className="space-y-4">
+            {accessRecord?.status === 'rejected' ? (
+              <div className="rounded-xl bg-rose-500/10 border border-rose-500/20 p-3.5 flex items-start gap-2.5 text-xs text-rose-700 dark:text-rose-300">
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold">Previous request was not approved</p>
+                  {accessRecord.blockReason && (
+                    <p className="mt-0.5 opacity-90">{accessRecord.blockReason}</p>
+                  )}
+                  <p className="mt-1 opacity-90">
+                    Update your details below and submit a new request.
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-xl liquid-glass-inset p-3.5 flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300">
+                <UserPlus className="w-4 h-4 ui-accent-text shrink-0 mt-0.5" />
+                <div>
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    Request access to join
+                  </p>
+                  <p className="mt-0.5 leading-relaxed">
+                    Signed in as <span className="font-semibold">{googleUser.email}</span>. Introduce yourself so the developer can approve your account.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                Your name
+              </label>
+              <input
+                type="text"
+                required
+                maxLength={120}
+                value={displayName}
+                onChange={(e) => setDisplayName(e.target.value)}
+                placeholder="e.g. Aarav Sharma"
+                className="w-full min-h-[42px] px-3.5 py-2 text-sm ui-input"
+              />
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                Target exam
+              </label>
+              <div className="grid grid-cols-3 gap-1.5 p-1 ui-segmented" role="radiogroup">
+                {EXAM_TARGETS.map((target) => (
+                  <button
+                    key={target}
+                    type="button"
+                    role="radio"
+                    aria-checked={examTarget === target}
+                    data-active={examTarget === target}
+                    onClick={() => setExamTarget(target)}
+                    className="min-h-[36px] px-2 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+                  >
+                    {target}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                Short note for the developer <span className="font-normal text-slate-500">(batch, class, or referral)</span>
+              </label>
+              <textarea
+                rows={3}
+                maxLength={500}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="Hi, I'm preparing for JEE 2027 from Class 12..."
+                className="w-full px-3.5 py-2.5 text-sm ui-input resize-none"
+              />
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="submit"
+                disabled={submitting}
+                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 ui-btn-primary px-4 py-2.5 text-sm font-bold cursor-pointer disabled:opacity-60"
+              >
+                <Send className="w-4 h-4" />
+                {submitting ? 'Sending request...' : 'Request access'}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void onGoogleSignOut()}
+                className="w-full min-h-[40px] inline-flex items-center justify-center gap-2 ui-btn-secondary px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Use a different Google account
+              </button>
+            </div>
+          </form>
+        )}
+      </div>
+    </div>
+  );
+}

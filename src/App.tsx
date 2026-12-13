@@ -1,0 +1,1773 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  BookOpen,
+  Code2,
+  Database,
+  Flame,
+  Home,
+  Library,
+  LogOut,
+  Menu,
+  Moon,
+  Plus,
+  Settings,
+  Sigma,
+  Sun,
+  TrendingDown,
+  TriangleAlert,
+  X,
+  Zap,
+} from 'lucide-react';
+import backdropDiamondLight from './assets/images/backdrop_diamond_light_1795818472218.jpg';
+import backdropDiamondDark from './assets/images/backdrop_diamond_dark_1795818471982.jpg';
+import type {
+  AccessControlRecord,
+  AppState,
+  BacklogEntry,
+  Concept,
+  DrillItem,
+  DrillSession,
+  Mistake,
+  MistakeCategory,
+  QuizQuestion,
+  ReviewSession,
+  Severity,
+  Subject,
+  TrapPrefill,
+  UserPreferences,
+  ViewId,
+} from './types';
+import {
+  DEFAULT_PREFS,
+  SUBJECTS,
+  addDays,
+  bumpStreakAndLog,
+  createSeedState,
+  emptySubjectCounts,
+  getDueConcepts,
+  getMaterialYouPalette,
+  loadState,
+  saveState,
+  shuffleArray,
+  sumSubjectCounts,
+  todayISO,
+  uid,
+} from './utils/scheduler';
+import { HomeView } from './components/HomeView';
+import { ReviewSessionView } from './components/ReviewSessionView';
+import { VaultView, type VaultTab } from './components/VaultView';
+import { MistakesView } from './components/MistakesView';
+import { BacklogView } from './components/BacklogView';
+import { DrillView } from './components/DrillView';
+import { PlaybookView } from './components/PlaybookView';
+import { FormulaGuideView } from './components/FormulaGuideView';
+import { SettingsView } from './components/SettingsView';
+import {
+  BacklogCheckinModal,
+  CaptureConceptModal,
+  DataBackupModal,
+  ForgotPromptModal,
+  LogTrapModal,
+  ReplayModal,
+} from './components/Modals';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
+import { ConfettiBurst } from './components/ConfettiBurst';
+import { CalendarSyncModal } from './components/CalendarSyncModal';
+import { GoogleSignInButton } from './components/GoogleSignInButton';
+import { AuthAccessGate } from './components/AuthAccessGate';
+import { DeveloperView } from './components/DeveloperView';
+import {
+  clearAccessToken,
+  connectGoogleCalendar,
+  googleSignIn,
+  initAuth,
+  logout as googleLogout,
+} from './utils/googleCalendar';
+import {
+  clearAndReplaceCloudState,
+  createConceptInCloud,
+  createMistakeInCloud,
+  deleteBacklogLogInCloud,
+  deleteConceptInCloud,
+  deleteMistakeInCloud,
+  isDeveloperAccount,
+  loadOrInitializeUserCloudState,
+  subscribeToMyAccessControl,
+  syncProfilePrefsInCloud,
+  syncProfileStatsInCloud,
+  updateConceptScheduleInCloud,
+  updateMistakeSeverityInCloud,
+  upsertActivityLogInCloud,
+  upsertBacklogLogInCloud,
+} from './utils/firestoreSync';
+
+const NAV_ITEMS: { id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
+  { id: 'home', label: 'Home', icon: Home },
+  { id: 'vault', label: 'Vault', icon: Library },
+  { id: 'mist', label: 'Trap Diary', icon: TriangleAlert },
+  { id: 'backlog', label: 'Backlog', icon: TrendingDown },
+  { id: 'drill', label: 'Drill', icon: Zap },
+  { id: 'formulas', label: 'LaTeX Guide', icon: Sigma },
+  { id: 'play', label: 'Playbook', icon: BookOpen },
+  { id: 'developer', label: 'Developer', icon: Code2 },
+];
+
+type ActiveModal =
+  | { type: 'capture' }
+  | { type: 'replay'; concept: Concept }
+  | { type: 'trap'; prefill?: TrapPrefill }
+  | { type: 'forgot'; concept: Concept }
+  | { type: 'backlog'; isDailyAuto: boolean }
+  | { type: 'calendar'; conceptIds: string[] }
+  | { type: 'data' }
+  | null;
+
+export default function App() {
+  const [state, setState] = useState<AppState>(() => loadState());
+  const [view, setView] = useState<ViewId>('home');
+  const [vaultTab, setVaultTab] = useState<VaultTab>('active');
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [reviewSession, setReviewSession] = useState<ReviewSession | null>(null);
+  const [drillSession, setDrillSession] = useState<DrillSession | null>(null);
+  const [activeModal, setActiveModal] = useState<ActiveModal>(null);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [confettiTrigger, setConfettiTrigger] = useState(0);
+  const [authReady, setAuthReady] = useState(false);
+  const [googleUser, setGoogleUser] = useState<User | null>(null);
+  const [needsGoogleAuth, setNeedsGoogleAuth] = useState(true);
+  const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
+  const [accessLoading, setAccessLoading] = useState(true);
+  const [accessRecord, setAccessRecord] = useState<AccessControlRecord | null>(null);
+  const [cloudHydratedUid, setCloudHydratedUid] = useState<string | null>(null);
+
+  const isDevAdmin = isDeveloperAccount(googleUser);
+  const hasAppAccess = Boolean(
+    authReady &&
+      googleUser &&
+      (isDevAdmin || (!accessLoading && accessRecord?.status === 'approved')),
+  );
+
+  const stateRef = useRef<AppState>(state);
+  stateRef.current = state;
+  const hydratedUidRef = useRef<string | null>(null);
+  const lastSyncedPrefsKeyRef = useRef<string>('');
+  const cloudPausedRef = useRef(false);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+  }, []);
+
+  const buildSyncedPrefsKey = (rt: string, prefs: UserPreferences) =>
+    JSON.stringify({
+      rt,
+      dailyGoal: prefs.dailyGoal,
+      defaultSubject: prefs.defaultSubject,
+      backlogAutoPrompt: prefs.backlogAutoPrompt,
+      replaySound: prefs.replaySound,
+      examTarget: prefs.examTarget,
+      examDate: prefs.examDate,
+      theme: prefs.theme,
+      uiStyle: prefs.uiStyle,
+    });
+
+  const handleCloudError = useCallback(
+    (err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (
+        msg.toLowerCase().includes('quota exceeded') ||
+        msg.toLowerCase().includes('resource-exhausted')
+      ) {
+        cloudPausedRef.current = true;
+        showToast('Daily cloud limit reached — changes stay saved locally');
+      } else {
+        showToast('Could not sync to cloud — changes kept locally');
+      }
+    },
+    [showToast],
+  );
+
+  const runCloudWrite = useCallback(
+    (task: (user: User) => Promise<void>) => {
+      if (
+        !hasAppAccess ||
+        !googleUser ||
+        hydratedUidRef.current !== googleUser.uid ||
+        cloudPausedRef.current
+      ) {
+        return;
+      }
+      void task(googleUser).catch(handleCloudError);
+    },
+    [hasAppAccess, googleUser, handleCloudError],
+  );
+
+  useEffect(() => {
+    const unsubscribe = initAuth((user, hasCalendarToken) => {
+      setAuthReady(true);
+      setGoogleUser(user);
+      setNeedsGoogleAuth(!hasCalendarToken);
+      if (!user) {
+        hydratedUidRef.current = null;
+        setCloudHydratedUid(null);
+        setAccessRecord(null);
+        setAccessLoading(false);
+        cloudPausedRef.current = false;
+      }
+    });
+    return unsubscribe;
+  }, []);
+
+  // Live single-doc listener for student join approval / instant block status
+  useEffect(() => {
+    if (!authReady || !googleUser?.uid) {
+      setAccessRecord(null);
+      setAccessLoading(false);
+      return;
+    }
+    if (isDevAdmin) {
+      setAccessRecord(null);
+      setAccessLoading(false);
+      return;
+    }
+
+    setAccessLoading(true);
+    const unsubscribe = subscribeToMyAccessControl(
+      googleUser.uid,
+      (record) => {
+        setAccessRecord(record);
+        setAccessLoading(false);
+        if (!record || record.status !== 'approved') {
+          hydratedUidRef.current = null;
+          setCloudHydratedUid(null);
+        }
+      },
+      (err) => {
+        setAccessLoading(false);
+        handleCloudError(err);
+      },
+    );
+    return unsubscribe;
+  }, [authReady, googleUser?.uid, isDevAdmin, handleCloudError]);
+
+  // Hydrate or migrate Firestore data once per approved authenticated user session
+  useEffect(() => {
+    if (!hasAppAccess || !googleUser?.uid || cloudPausedRef.current) return;
+    if (hydratedUidRef.current === googleUser.uid) return;
+
+    let cancelled = false;
+    const uidToLoad = googleUser.uid;
+    hydratedUidRef.current = uidToLoad;
+
+    void loadOrInitializeUserCloudState(googleUser, stateRef.current)
+      .then(({ state: cloudState, migratedLocal }) => {
+        if (cancelled) return;
+        lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(
+          cloudState.rt,
+          cloudState.prefs,
+        );
+        setState(cloudState);
+        setCloudHydratedUid(uidToLoad);
+        showToast(
+          migratedLocal
+            ? 'Study data backed up to your Google account'
+            : 'Study data loaded from your Google account',
+        );
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        hydratedUidRef.current = null;
+        handleCloudError(err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [hasAppAccess, googleUser, handleCloudError, showToast]);
+
+  // Debounced sync of user preferences & reminder time (skips local-only lab sliders and no-op renders)
+  const syncedPrefsKey = buildSyncedPrefsKey(state.rt, state.prefs);
+  useEffect(() => {
+    if (
+      !hasAppAccess ||
+      !googleUser ||
+      cloudHydratedUid !== googleUser.uid ||
+      cloudPausedRef.current
+    ) {
+      return;
+    }
+    if (syncedPrefsKey === lastSyncedPrefsKeyRef.current) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => {
+      lastSyncedPrefsKeyRef.current = syncedPrefsKey;
+      void syncProfilePrefsInCloud(
+        googleUser,
+        stateRef.current.rt,
+        stateRef.current.prefs,
+      ).catch(handleCloudError);
+    }, 1200);
+
+    return () => window.clearTimeout(timer);
+  }, [hasAppAccess, googleUser, cloudHydratedUid, syncedPrefsKey, handleCloudError]);
+
+  const handleGoogleSignIn = useCallback(async () => {
+    setIsGoogleSigningIn(true);
+    try {
+      const result = await googleSignIn();
+      if (result) {
+        cloudPausedRef.current = false;
+        setGoogleUser(result.user);
+        showToast(
+          `Signed in as ${result.user.email || result.user.displayName || 'Google account'}`,
+        );
+      }
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        showToast('Google sign-in cancelled');
+      } else {
+        showToast('Could not sign in with Google. Please try again.');
+      }
+    } finally {
+      setIsGoogleSigningIn(false);
+    }
+  }, [showToast]);
+
+  const handleConnectGoogleCalendar = useCallback(async () => {
+    setIsGoogleSigningIn(true);
+    try {
+      const result = await connectGoogleCalendar();
+      if (result) {
+        cloudPausedRef.current = false;
+        setGoogleUser(result.user);
+        setNeedsGoogleAuth(false);
+        showToast('Google Calendar connected');
+      }
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: string }).code)
+          : '';
+      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+        showToast('Google Calendar connection cancelled');
+      } else {
+        showToast('Could not connect Google Calendar. You can also download an .ics file.');
+      }
+    } finally {
+      setIsGoogleSigningIn(false);
+    }
+  }, [showToast]);
+
+  const handleGoogleSignOut = useCallback(async () => {
+    await googleLogout();
+    hydratedUidRef.current = null;
+    setCloudHydratedUid(null);
+    cloudPausedRef.current = false;
+    setGoogleUser(null);
+    setNeedsGoogleAuth(true);
+    showToast('Signed out of Google account');
+  }, [showToast]);
+
+  const handleGoogleAuthExpired = useCallback(() => {
+    clearAccessToken();
+    setNeedsGoogleAuth(true);
+  }, []);
+
+  const isDark = state.prefs.theme === 'dark';
+  const isMaterialYou = state.prefs.uiStyle === 'material-you';
+
+  const setTheme = (theme: 'light' | 'dark') => {
+    setState((prev) => ({
+      ...prev,
+      prefs: { ...prev.prefs, theme },
+    }));
+  };
+
+  const toggleTheme = () => {
+    setTheme(isDark ? 'light' : 'dark');
+  };
+
+  useEffect(() => {
+    const root = document.documentElement;
+    root.classList.toggle('dark', isDark);
+    root.setAttribute('data-ui', state.prefs.uiStyle);
+
+    const metaTheme = document.querySelector('meta[name="theme-color"]');
+    if (metaTheme) {
+      if (isMaterialYou) {
+        const palette = getMaterialYouPalette(state.prefs.materialYou.seed);
+        metaTheme.setAttribute(
+          'content',
+          isDark ? palette.dark.surface : palette.light.surface,
+        );
+      } else {
+        metaTheme.setAttribute('content', isDark ? '#070b16' : '#e6eeff');
+      }
+    }
+  }, [isDark, isMaterialYou, state.prefs.uiStyle, state.prefs.materialYou.seed]);
+
+  // Sync Material You (Material Design 3) dynamic tonal palette & geometry tokens
+  useEffect(() => {
+    const root = document.documentElement;
+    const m3 = state.prefs.materialYou;
+    const palette = getMaterialYouPalette(m3.seed);
+    const tone = isDark ? palette.dark : palette.light;
+    const elevFactor = m3.tonalElevation / 100;
+
+    root.style.setProperty('--m3-radius', `${m3.cornerRadius}px`);
+    root.style.setProperty('--m3-surface', tone.surface);
+    root.style.setProperty('--m3-surface-low', tone.surfaceLow);
+    root.style.setProperty('--m3-surface-container', tone.surfaceContainer);
+    root.style.setProperty('--m3-surface-high', tone.surfaceHigh);
+    root.style.setProperty('--m3-surface-highest', tone.surfaceHighest);
+    root.style.setProperty('--m3-surface-inset', tone.surfaceInset);
+    root.style.setProperty('--m3-outline-variant', tone.outlineVariant);
+    root.style.setProperty('--m3-outline-subtle', tone.outlineSubtle);
+    root.style.setProperty('--m3-primary', tone.primary);
+    root.style.setProperty('--m3-on-primary', tone.onPrimary);
+    root.style.setProperty('--m3-primary-container', tone.primaryContainer);
+    root.style.setProperty('--m3-on-primary-container', tone.onPrimaryContainer);
+    root.style.setProperty('--m3-secondary-container', tone.secondaryContainer);
+    root.style.setProperty('--m3-on-secondary-container', tone.onSecondaryContainer);
+    root.style.setProperty('--m3-on-surface', tone.onSurface);
+    root.style.setProperty('--m3-on-surface-variant', tone.onSurfaceVariant);
+
+    if (elevFactor <= 0.02) {
+      root.style.setProperty('--m3-shadow-card', 'none');
+    } else if (isDark) {
+      const a1 = (0.28 * elevFactor).toFixed(2);
+      const a2 = (0.18 * elevFactor).toFixed(2);
+      root.style.setProperty(
+        '--m3-shadow-card',
+        `0 1px 3px rgba(0, 0, 0, ${a1}), 0 6px 16px -6px rgba(0, 0, 0, ${a2})`,
+      );
+    } else {
+      const a1 = (0.07 * elevFactor).toFixed(3);
+      const a2 = (0.09 * elevFactor).toFixed(3);
+      root.style.setProperty(
+        '--m3-shadow-card',
+        `0 1px 2px rgba(15, 23, 42, ${a1}), 0 6px 16px -6px rgba(15, 23, 42, ${a2})`,
+      );
+    }
+
+    root.style.setProperty(
+      '--m3-shadow-modal',
+      isDark
+        ? '0 14px 36px -8px rgba(0, 0, 0, 0.58), 0 2px 8px rgba(0, 0, 0, 0.36)'
+        : '0 10px 30px -6px rgba(15, 23, 42, 0.16), 0 2px 6px rgba(15, 23, 42, 0.08)',
+    );
+  }, [state.prefs.materialYou, isDark]);
+
+  // Sync Vitra Lab optical glass parameters live to CSS custom properties and SVG displacement map
+  useEffect(() => {
+    const g = state.prefs.glass;
+    const root = document.documentElement;
+    const isDefaultDiamond = g.preset === 'diamond';
+    const bgAlpha = isDark
+      ? isDefaultDiamond
+        ? 0.42
+        : Math.min(0.88, Math.max(0.12, g.tintOpacity + 0.07))
+      : g.tintOpacity;
+    const borderAlpha = isDark
+      ? isDefaultDiamond
+        ? 0.16
+        : Math.min(0.65, Math.max(0.06, g.borderOpacity * 0.65))
+      : g.borderOpacity;
+    const sat = isDark && isDefaultDiamond ? 145 : g.saturation;
+    const refractionPrefix = g.useRefraction ? 'url(#vitra-refraction) ' : '';
+
+    root.style.setProperty('--glass-radius', `${g.radius}px`);
+    root.style.setProperty(
+      '--glass-bg',
+      isDark
+        ? `rgba(15, 23, 42, ${bgAlpha.toFixed(2)})`
+        : `rgba(255, 255, 255, ${bgAlpha.toFixed(2)})`,
+    );
+    root.style.setProperty(
+      '--glass-border',
+      `rgba(255, 255, 255, ${borderAlpha.toFixed(2)})`,
+    );
+    root.style.setProperty(
+      '--glass-backdrop',
+      `${refractionPrefix}blur(${g.blur.toFixed(1)}px) saturate(${sat}%)`,
+    );
+    root.style.setProperty(
+      '--glass-webkit-backdrop',
+      `blur(${g.blur.toFixed(1)}px) saturate(${sat}%)`,
+    );
+    root.style.setProperty('--grid-opacity', String(g.gridOpacity));
+
+    const dispMap =
+      document.getElementById('vitra-displacement-map') ||
+      document.querySelector('#vitra-refraction feDisplacementMap');
+    if (dispMap) {
+      dispMap.setAttribute(
+        'scale',
+        String(!isMaterialYou && g.useRefraction ? g.refractionScale : 0),
+      );
+    }
+  }, [state.prefs.glass, isDark, isMaterialYou]);
+
+  useEffect(() => {
+    const saved = saveState(state);
+    if (!saved) {
+      showToast('Browser storage is full — remove old images or export backup');
+    }
+  }, [state, showToast]);
+
+  useEffect(() => {
+    if (!toastMsg) return;
+    const id = window.setTimeout(() => setToastMsg(null), 2400);
+    return () => window.clearTimeout(id);
+  }, [toastMsg]);
+
+  // First time entering the app each day: prompt for daily backlog check-in (when enabled in Settings)
+  useEffect(() => {
+    if (!hasAppAccess || !state.prefs.backlogAutoPrompt) return;
+
+    const checkDailyBacklog = () => {
+      const today = todayISO();
+      if (state.st.lb !== today && !activeModal) {
+        setActiveModal({ type: 'backlog', isDailyAuto: true });
+      }
+    };
+
+    checkDailyBacklog();
+
+    const onVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        checkDailyBacklog();
+      }
+    };
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    return () => {
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+    };
+  }, [hasAppAccess, state.prefs.backlogAutoPrompt, state.st.lb, activeModal]);
+
+  const navigate = (nextView: ViewId) => {
+    setView(nextView);
+    setReviewSession(null);
+    setDrillSession(null);
+    setDrawerOpen(false);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  // Review session handlers
+  const startReview = () => {
+    const dueIds = getDueConcepts(state.c).map((c) => c.id);
+    if (!dueIds.length) {
+      showToast('All caught up for today');
+      return;
+    }
+    setReviewSession({ q: dueIds, i: 0, ph: 0, n: 0 });
+    setDrillSession(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const revealReviewCard = () => {
+    setReviewSession((prev) => (prev ? { ...prev, ph: 1 } : null));
+  };
+
+  const gradeReviewCard = (grade: 0 | 1 | 2) => {
+    if (!reviewSession) return;
+    const conceptId = reviewSession.q[reviewSession.i];
+    const targetConcept = state.c.find((c) => c.id === conceptId);
+    if (!targetConcept) return;
+
+    const t = todayISO();
+    const willComplete = grade === 2 && targetConcept.k + 1 >= 4;
+    const dueBefore = getDueConcepts(state.c);
+    const updatedConcepts = state.c.map((c) => {
+      if (c.id !== conceptId) return c;
+      if (grade === 0) {
+        return { ...c, lr: t, k: 0, due: addDays(t, 1), rc: c.rc + 1 };
+      }
+      if (grade === 1) {
+        return { ...c, lr: t, due: addDays(t, 1) };
+      }
+      const nextK = c.k + 1;
+      const nextDue = nextK >= 4 ? '' : addDays(t, [0, 2, 4, 14][nextK]);
+      return {
+        ...c,
+        lr: t,
+        k: nextK,
+        due: nextDue,
+        ...(nextK >= 4 ? { doneAt: t } : {}),
+      };
+    });
+    const finishedAllDueToday =
+      dueBefore.length > 0 && getDueConcepts(updatedConcepts).length === 0;
+    const updatedConcept = updatedConcepts.find((c) => c.id === conceptId);
+    const nextState = bumpStreakAndLog({ ...state, c: updatedConcepts });
+
+    setState(nextState);
+
+    if (updatedConcept) {
+      runCloudWrite(async (user) => {
+        await Promise.all([
+          updateConceptScheduleInCloud(user.uid, updatedConcept),
+          syncProfileStatsInCloud(user.uid, nextState),
+          upsertActivityLogInCloud(user.uid, t, nextState.log[t] || 1),
+        ]);
+      });
+    }
+
+    setReviewSession((prev) =>
+      prev ? { ...prev, i: prev.i + 1, ph: 0, n: prev.n + 1 } : null,
+    );
+
+    if (finishedAllDueToday) {
+      setConfettiTrigger((n) => n + 1);
+      showToast(
+        willComplete
+          ? 'All reviews done for today & concept completed!'
+          : 'All scheduled reviews complete for today!',
+      );
+    } else if (willComplete) {
+      showToast('Finished 1-3-7-21! Saved in Vault → Completed');
+    }
+
+    if (grade === 0) {
+      setActiveModal({ type: 'forgot', concept: targetConcept });
+    }
+  };
+
+  // Concept capture & deletion
+  const handleSaveConcept = (payload: {
+    sub: Subject;
+    ch: string;
+    t: string;
+    f: string;
+    h: string;
+    imgs?: string[];
+  }) => {
+    const t = todayISO();
+    const newConcept: Concept = {
+      id: uid(),
+      sub: payload.sub,
+      ch: payload.ch,
+      t: payload.t,
+      f: payload.f,
+      h: payload.h,
+      k: 0,
+      lr: t,
+      due: addDays(t, 1),
+      rc: 0,
+      ...(payload.imgs && payload.imgs.length > 0 ? { imgs: payload.imgs } : {}),
+    };
+
+    const rememberedChapter =
+      payload.ch && payload.ch !== 'General' ? payload.ch : '';
+
+    const nextState = bumpStreakAndLog({
+      ...state,
+      sample: 0,
+      c: [newConcept, ...state.c],
+      st: {
+        ...state.st,
+        lastSub: payload.sub,
+        lastCh: rememberedChapter,
+      },
+    });
+    setState(nextState);
+    runCloudWrite(async (user) => {
+      await Promise.all([
+        createConceptInCloud(user.uid, newConcept),
+        syncProfileStatsInCloud(user.uid, nextState),
+        upsertActivityLogInCloud(user.uid, t, nextState.log[t] || 1),
+      ]);
+    });
+    setActiveModal({ type: 'replay', concept: newConcept });
+  };
+
+  const handleDeleteConcept = (id: string) => {
+    const nextState: AppState = {
+      ...state,
+      c: state.c.filter((c) => c.id !== id),
+    };
+    setState(nextState);
+    runCloudWrite(async (user) => {
+      await Promise.all([
+        deleteConceptInCloud(user.uid, id),
+        syncProfileStatsInCloud(user.uid, nextState),
+      ]);
+    });
+    showToast('Concept deleted');
+  };
+
+  const handleRestartConcept = (id: string) => {
+    const t = todayISO();
+    const existing = state.c.find((c) => c.id === id);
+    const restarted: Concept | null = existing
+      ? { ...existing, k: 0, lr: t, due: addDays(t, 1), doneAt: undefined }
+      : null;
+
+    const nextState: AppState = {
+      ...state,
+      c: state.c.map((c) =>
+        c.id === id
+          ? { ...c, k: 0, lr: t, due: addDays(t, 1), doneAt: undefined }
+          : c,
+      ),
+    };
+    setState(nextState);
+    if (restarted) {
+      runCloudWrite(async (user) => {
+        await Promise.all([
+          updateConceptScheduleInCloud(user.uid, restarted),
+          syncProfileStatsInCloud(user.uid, nextState),
+        ]);
+      });
+    }
+    setVaultTab('active');
+    showToast('Restarted 1-3-7-21 schedule (due tomorrow)');
+  };
+
+  // Trap Diary handlers
+  const handleSaveTrap = (payload: {
+    sub: Subject;
+    ch: string;
+    cn: string;
+    cat: MistakeCategory;
+    what: string;
+    rule: string;
+  }) => {
+    const newMistake: Mistake = {
+      id: uid(),
+      sub: payload.sub,
+      ch: payload.ch,
+      cn: payload.cn,
+      cat: payload.cat,
+      what: payload.what,
+      rule: payload.rule,
+      sev: 'HIGH',
+    };
+    const t = todayISO();
+    const nextState: AppState = {
+      ...state,
+      sample: 0,
+      m: [newMistake, ...state.m],
+      st: { ...state.st, lm: t },
+    };
+    setState(nextState);
+    runCloudWrite(async (user) => {
+      await Promise.all([
+        createMistakeInCloud(user.uid, newMistake),
+        syncProfileStatsInCloud(user.uid, nextState),
+      ]);
+    });
+    setActiveModal(null);
+    showToast('Trap saved to Diary');
+  };
+
+  const handleCycleSeverity = (id: string) => {
+    const nextMap: Record<Severity, Severity> = {
+      HIGH: 'MED',
+      MED: 'FIXED',
+      FIXED: 'HIGH',
+    };
+    const current = state.m.find((m) => m.id === id);
+    const nextSev = current ? nextMap[current.sev] : null;
+    const nextState: AppState = {
+      ...state,
+      m: state.m.map((m) => (m.id === id ? { ...m, sev: nextMap[m.sev] } : m)),
+    };
+    setState(nextState);
+    if (nextSev) {
+      runCloudWrite(async (user) => {
+        await Promise.all([
+          updateMistakeSeverityInCloud(user.uid, id, nextSev),
+          syncProfileStatsInCloud(user.uid, nextState),
+        ]);
+      });
+    }
+  };
+
+  const handleDeleteMistake = (id: string) => {
+    const nextState: AppState = {
+      ...state,
+      m: state.m.filter((m) => m.id !== id),
+    };
+    setState(nextState);
+    runCloudWrite(async (user) => {
+      await Promise.all([
+        deleteMistakeInCloud(user.uid, id),
+        syncProfileStatsInCloud(user.uid, nextState),
+      ]);
+    });
+    showToast('Trap removed');
+  };
+
+  // Drill deck handlers
+  const startDrillDeck = (mode: 'mixed' | 'traps') => {
+    const activeTraps: DrillItem[] = state.m
+      .filter((m) => m.sev !== 'FIXED')
+      .map((x) => ({ k: 'm', x }));
+
+    let deckItems: DrillItem[] = [];
+    if (mode === 'traps') {
+      deckItems = shuffleArray(activeTraps);
+    } else {
+      const grouped: Record<string, DrillItem[]> = {};
+      const pool: DrillItem[] = shuffleArray([
+        ...state.c.map((x): DrillItem => ({ k: 'c', x })),
+        ...activeTraps,
+      ]);
+      pool.forEach((item) => {
+        const ch = item.x.ch || 'General';
+        (grouped[ch] = grouped[ch] || []).push(item);
+      });
+      const keys = shuffleArray(Object.keys(grouped));
+      let hasMore = true;
+      while (hasMore) {
+        hasMore = false;
+        keys.forEach((k) => {
+          if (grouped[k].length) {
+            deckItems.push(grouped[k].shift()!);
+            hasMore = true;
+          }
+        });
+      }
+      deckItems = deckItems.slice(0, 5);
+    }
+
+    if (!deckItems.length) {
+      showToast('Add a concept or unresolved trap first');
+      return;
+    }
+
+    setReviewSession(null);
+    setDrillSession({
+      it: deckItems,
+      i: 0,
+      s: false,
+      ok: 0,
+      origin: mode === 'traps' ? 'mist' : 'drill',
+    });
+    setView('drill');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const revealDrillCard = () => {
+    setDrillSession((prev) => (prev ? { ...prev, s: true } : null));
+  };
+
+  const gradeDrillCard = (remembered: boolean) => {
+    if (!drillSession) return;
+    const item = drillSession.it[drillSession.i];
+    if (item.k === 'm') {
+      const targetId = item.x.id;
+      const nextSev: Severity = remembered ? 'FIXED' : 'HIGH';
+      const nextState: AppState = {
+        ...state,
+        m: state.m.map((m) => (m.id === targetId ? { ...m, sev: nextSev } : m)),
+      };
+      setState(nextState);
+      runCloudWrite(async (user) => {
+        await Promise.all([
+          updateMistakeSeverityInCloud(user.uid, targetId, nextSev),
+          syncProfileStatsInCloud(user.uid, nextState),
+        ]);
+      });
+    }
+
+    setDrillSession((prev) =>
+      prev
+        ? {
+            ...prev,
+            i: prev.i + 1,
+            s: false,
+            ok: prev.ok + (remembered ? 1 : 0),
+          }
+        : null,
+    );
+  };
+
+  const handleSaveQuizTrap = (q: QuizQuestion) => {
+    const matchedSubject =
+      SUBJECTS.find((s) => s.toLowerCase() === q.subject.toLowerCase()) || 'Physics';
+    const newTrap: Mistake = {
+      id: uid(),
+      sub: matchedSubject,
+      ch: q.chapter || 'General',
+      cn: '',
+      cat: 'Sign / unit trap',
+      what: q.trap,
+      rule: q.sol,
+      sev: 'HIGH',
+    };
+    const t = todayISO();
+    const nextState: AppState = {
+      ...state,
+      sample: 0,
+      m: [newTrap, ...state.m],
+      st: { ...state.st, lm: t },
+    };
+    setState(nextState);
+    runCloudWrite(async (user) => {
+      await Promise.all([
+        createMistakeInCloud(user.uid, newTrap),
+        syncProfileStatsInCloud(user.uid, nextState),
+      ]);
+    });
+    showToast('Saved to Trap Diary');
+  };
+
+  // Open Google Calendar sync confirmation modal (with optional .ics fallback)
+  const handleExportCalendar = (ids: string[]) => {
+    setActiveModal({ type: 'calendar', conceptIds: ids });
+  };
+
+  // JSON Export / Import / Clear
+  const handleExportJSON = () => {
+    const blob = new Blob([JSON.stringify(state, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `jee-recall-${todayISO()}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast('Backup downloaded');
+  };
+
+  const handleImportJSON = (data: AppState) => {
+    lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(data.rt, data.prefs);
+    setState(data);
+    runCloudWrite((user) => clearAndReplaceCloudState(user, data));
+    showToast('Backup restored');
+  };
+
+  // Backlog handlers
+  const handleSaveBacklog = (bySub: Record<Subject, number>, note: string) => {
+    const today = todayISO();
+    const total = sumSubjectCounts(bySub);
+    const entry: BacklogEntry = {
+      date: today,
+      bySub,
+      total,
+      ...(note ? { note } : {}),
+    };
+    const others = state.bl.filter((e) => e.date !== today);
+    const nextBl = [...others, entry].sort((a, b) => a.date.localeCompare(b.date));
+    const nextState: AppState = {
+      ...state,
+      bl: nextBl,
+      st: { ...state.st, lb: today },
+    };
+
+    setState(nextState);
+    runCloudWrite(async (user) => {
+      await Promise.all([
+        upsertBacklogLogInCloud(user.uid, entry),
+        syncProfileStatsInCloud(user.uid, nextState),
+      ]);
+    });
+    setActiveModal(null);
+    showToast(`Backlog logged for today (${total} pending)`);
+  };
+
+  const handleSkipBacklogToday = () => {
+    const today = todayISO();
+    const nextState: AppState = {
+      ...state,
+      st: { ...state.st, lb: today },
+    };
+    setState(nextState);
+    runCloudWrite((user) => syncProfileStatsInCloud(user.uid, nextState));
+    setActiveModal(null);
+  };
+
+  const handleQuickAdjustBacklog = (subject: Subject, delta: number) => {
+    const today = todayISO();
+    const sorted = [...state.bl].sort((a, b) => a.date.localeCompare(b.date));
+    const todayEntry = sorted.find((e) => e.date === today);
+    const latestEntry = sorted.length > 0 ? sorted[sorted.length - 1] : null;
+    const base = todayEntry
+      ? { ...emptySubjectCounts(), ...todayEntry.bySub }
+      : latestEntry
+        ? { ...emptySubjectCounts(), ...latestEntry.bySub }
+        : emptySubjectCounts();
+
+    const nextVal = Math.max(0, Math.min(999, (base[subject] || 0) + delta));
+    const nextBySub = { ...base, [subject]: nextVal };
+    const total = sumSubjectCounts(nextBySub);
+    const updatedEntry: BacklogEntry = {
+      date: today,
+      bySub: nextBySub,
+      total,
+      ...(todayEntry?.note ? { note: todayEntry.note } : {}),
+    };
+
+    const others = state.bl.filter((e) => e.date !== today);
+    const nextState: AppState = {
+      ...state,
+      bl: [...others, updatedEntry].sort((a, b) => a.date.localeCompare(b.date)),
+      st: { ...state.st, lb: today },
+    };
+
+    setState(nextState);
+    runCloudWrite(async (user) => {
+      await Promise.all([
+        upsertBacklogLogInCloud(user.uid, updatedEntry),
+        syncProfileStatsInCloud(user.uid, nextState),
+      ]);
+    });
+  };
+
+  const handleDeleteBacklogEntry = (date: string) => {
+    const nextState: AppState = {
+      ...state,
+      bl: state.bl.filter((e) => e.date !== date),
+    };
+    setState(nextState);
+    runCloudWrite(async (user) => {
+      await Promise.all([
+        deleteBacklogLogInCloud(user.uid, date),
+        syncProfileStatsInCloud(user.uid, nextState),
+      ]);
+    });
+    showToast('Backlog entry deleted');
+  };
+
+  const handleUpdatePrefs = (patch: Partial<UserPreferences>) => {
+    setState((prev) => ({
+      ...prev,
+      prefs: { ...prev.prefs, ...patch },
+    }));
+  };
+
+  const handleResetPrefs = () => {
+    setState((prev) => ({
+      ...prev,
+      rt: '20:00',
+      prefs: { ...DEFAULT_PREFS },
+    }));
+    showToast('Settings reset to defaults');
+  };
+
+  const handleClearAll = () => {
+    const clearedState: AppState = {
+      sample: 0,
+      c: [],
+      m: [],
+      bl: [],
+      log: {},
+      st: { streak: 0, last: '', lm: '', lb: todayISO() },
+      rt: state.rt || '20:00',
+      prefs: state.prefs,
+    };
+    lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(clearedState.rt, clearedState.prefs);
+    setState(clearedState);
+    runCloudWrite((user) => clearAndReplaceCloudState(user, clearedState));
+    setReviewSession(null);
+    setDrillSession(null);
+    showToast(googleUser ? 'All synced data cleared' : 'All local data cleared');
+  };
+
+  const handleLoadSample = () => {
+    const seedState = createSeedState();
+    lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(seedState.rt, seedState.prefs);
+    setState(seedState);
+    runCloudWrite((user) => clearAndReplaceCloudState(user, seedState));
+    showToast('Sample data restored');
+  };
+
+  return (
+    <div className="min-h-dvh flex flex-col md:flex-row relative overflow-x-hidden text-slate-900 dark:text-slate-100">
+      {/* High-Definition Sculptural Prism Studio Backdrop & Crisp Optical Grid (Liquid Glass mode only) */}
+      {!isMaterialYou && (
+        <div className="fixed inset-0 -z-10 pointer-events-none overflow-hidden select-none">
+          {/* Light Mode Studio Prism Wallpaper */}
+          <img
+            src={backdropDiamondLight}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-500 ${
+              isDark ? 'opacity-0' : 'opacity-100'
+            }`}
+          />
+          {/* Dark Mode Obsidian Prism Wallpaper */}
+          <img
+            src={backdropDiamondDark}
+            alt=""
+            aria-hidden="true"
+            referrerPolicy="no-referrer"
+            className={`absolute inset-0 w-full h-full object-cover object-center transition-opacity duration-500 ${
+              isDark ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+          {/* Subtle balanced veil to preserve vivid prism caustics while ensuring crisp typography legibility */}
+          <div
+            className={`absolute inset-0 transition-colors duration-300 ${
+              isDark
+                ? 'bg-gradient-to-br from-slate-950/35 via-transparent to-indigo-950/35'
+                : 'bg-gradient-to-br from-white/25 via-transparent to-sky-100/25'
+            }`}
+          />
+          {/* Crisp Architectural Coordinate Grid — bends visibly at every 22px liquid-glass bevel */}
+          <div className="ambient-grid absolute inset-0" />
+          <div className="ambient-grid-fine absolute inset-0" />
+        </div>
+      )}
+
+      {/* Mandatory Sign-In & Student Approval Gate */}
+      {!hasAppAccess || !googleUser ? (
+        <AuthAccessGate
+          authReady={authReady}
+          googleUser={googleUser}
+          accessLoading={accessLoading}
+          accessRecord={accessRecord}
+          isSigningIn={isGoogleSigningIn}
+          isDark={isDark}
+          isMaterialYou={isMaterialYou}
+          onToggleTheme={toggleTheme}
+          onGoogleSignIn={handleGoogleSignIn}
+          onGoogleSignOut={handleGoogleSignOut}
+          onToast={showToast}
+        />
+      ) : (
+        <>
+      {/* Desktop Persistent Sidebar (Floating Diamond Glass or Material You Navigation Drawer) */}
+      <aside
+        aria-label="Sidebar navigation"
+        className="hidden md:flex md:flex-col w-60 shrink-0 sticky top-3 h-[calc(100dvh-1.5rem)] ml-3 my-3 liquid-glass m3-sidebar p-4"
+      >
+        <div className="px-2 pt-1 pb-4">
+          <button
+            type="button"
+            onClick={() => navigate('home')}
+            className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap cursor-pointer"
+          >
+            JEE{' '}
+            <span
+              className={
+                isMaterialYou
+                  ? 'm3-accent-text'
+                  : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 dark:from-indigo-400 dark:via-violet-400 dark:to-fuchsia-400 bg-clip-text text-transparent'
+              }
+            >
+              Recall OS
+            </span>
+          </button>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setActiveModal({ type: 'capture' })}
+          className={
+            isMaterialYou
+              ? 'mb-5 w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold m3-fab active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer'
+              : 'mb-5 w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-indigo-600/25 hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer'
+          }
+        >
+          <Plus className="w-4 h-4 shrink-0" />
+          Capture concept
+        </button>
+
+        <nav className="space-y-1 flex-1 overflow-y-auto lab-scroll" aria-label="Primary navigation">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const isActive = !reviewSession && view === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => navigate(item.id)}
+                className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                  isActive
+                    ? isMaterialYou
+                      ? 'm3-nav-pill font-bold border border-transparent'
+                      : 'bg-white/80 text-slate-950 shadow-sm border border-white/85 dark:bg-white/16 dark:text-white dark:border-white/20'
+                    : isMaterialYou
+                      ? 'm3-nav-idle text-slate-700 hover:text-slate-950 hover:bg-black/5 border border-transparent dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/8'
+                      : 'text-slate-700 hover:text-slate-950 hover:bg-white/45 border border-transparent dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10'
+                }`}
+              >
+                <Icon
+                  className={`w-4 h-4 shrink-0 ${
+                    isActive
+                      ? isMaterialYou
+                        ? 'text-current'
+                        : 'text-indigo-600 dark:text-indigo-300'
+                      : 'text-slate-500 dark:text-slate-400'
+                  }`}
+                />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </nav>
+
+        <div className="mt-4 pt-4 border-t border-slate-900/10 dark:border-white/12 space-y-2">
+          {/* Light / Dark Mode Switch */}
+          <div
+            className="grid grid-cols-2 gap-1 p-1 ui-segmented"
+            role="radiogroup"
+            aria-label="Color theme"
+          >
+            <button
+              type="button"
+              role="radio"
+              aria-checked={!isDark}
+              data-active={!isDark}
+              onClick={() => setTheme('light')}
+              className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+            >
+              <Sun className="w-3.5 h-3.5 shrink-0" />
+              Light
+            </button>
+            <button
+              type="button"
+              role="radio"
+              aria-checked={isDark}
+              data-active={isDark}
+              onClick={() => setTheme('dark')}
+              className="min-h-[36px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+            >
+              <Moon className="w-3.5 h-3.5 shrink-0" />
+              Dark
+            </button>
+          </div>
+
+          {/* Google Account & Cloud Sync */}
+          {googleUser ? (
+            <div className="rounded-xl liquid-glass-inset px-3 py-2 flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                  {googleUser.displayName || 'Google account'}
+                </p>
+                {googleUser.email && (
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                    {googleUser.email}
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => void handleGoogleSignOut()}
+                aria-label="Sign out"
+                title="Sign out"
+                className="min-h-[32px] min-w-[32px] shrink-0 flex items-center justify-center ui-icon-btn cursor-pointer"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          ) : (
+            <GoogleSignInButton
+              onClick={() => void handleGoogleSignIn()}
+              loading={isGoogleSigningIn}
+              label="Sign in with Google"
+              className="w-full"
+            />
+          )}
+
+          <button
+            type="button"
+            onClick={() => navigate('settings')}
+            className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+              !reviewSession && view === 'settings'
+                ? isMaterialYou
+                  ? 'm3-nav-pill font-bold border border-transparent'
+                  : 'bg-white/80 text-slate-950 shadow-sm border border-white/85 dark:bg-white/16 dark:text-white dark:border-white/20'
+                : isMaterialYou
+                  ? 'm3-nav-idle text-slate-700 hover:text-slate-950 hover:bg-black/5 border border-transparent dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/8'
+                  : 'text-slate-700 hover:text-slate-950 hover:bg-white/45 border border-transparent dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10'
+            }`}
+          >
+            <Settings
+              className={`w-4 h-4 shrink-0 ${
+                !reviewSession && view === 'settings'
+                  ? isMaterialYou
+                    ? 'text-current'
+                    : 'text-indigo-600 dark:text-indigo-300'
+                  : 'text-slate-500 dark:text-slate-400'
+              }`}
+            />
+            <span>Settings</span>
+          </button>
+          <PWAInstallButton variant="drawer" />
+        </div>
+      </aside>
+
+      {/* Mobile Top Header */}
+      <header className="md:hidden sticky top-2 z-40 mx-3 mt-2 h-14 liquid-glass m3-sidebar">
+        <div className="h-full px-4 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setDrawerOpen(true)}
+              aria-label="Open navigation menu"
+              className="min-h-[44px] min-w-[44px] -ml-2 flex items-center justify-center rounded-xl text-slate-800 hover:bg-white/50 dark:text-slate-100 dark:hover:bg-white/10 cursor-pointer"
+            >
+              <Menu className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => navigate('home')}
+              className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              JEE{' '}
+              <span
+                className={
+                  isMaterialYou
+                    ? 'm3-accent-text'
+                    : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 dark:from-indigo-400 dark:via-violet-400 dark:to-fuchsia-400 bg-clip-text text-transparent'
+                }
+              >
+                Recall
+              </span>
+            </button>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              title={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="min-h-[40px] min-w-[40px] flex items-center justify-center ui-icon-btn cursor-pointer"
+            >
+              {isDark ? <Sun className="w-4 h-4 text-amber-300" /> : <Moon className="w-4 h-4 ui-accent-text" />}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveModal({ type: 'capture' })}
+              className={
+                isMaterialYou
+                  ? 'min-h-[40px] inline-flex items-center gap-1.5 m3-fab px-4 py-2 text-xs font-bold active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer'
+                  : 'min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-indigo-600/20 hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer'
+              }
+            >
+              <Plus className="w-4 h-4" />
+              Capture
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Mobile Navigation Drawer */}
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-50 md:hidden bg-slate-950/45 backdrop-blur-xs p-2"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setDrawerOpen(false);
+          }}
+        >
+          <aside className="w-72 h-full liquid-glass-strong p-5 flex flex-col">
+            <div className="flex items-center justify-between mb-6">
+              <span className="text-lg font-extrabold text-slate-900 dark:text-white">
+                JEE{' '}
+                <span
+                  className={
+                    isMaterialYou
+                      ? 'm3-accent-text'
+                      : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 dark:from-indigo-400 dark:via-violet-400 dark:to-fuchsia-400 bg-clip-text text-transparent'
+                  }
+                >
+                  Recall OS
+                </span>
+              </span>
+              <button
+                type="button"
+                onClick={() => setDrawerOpen(false)}
+                aria-label="Close navigation menu"
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center ui-icon-btn cursor-pointer"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <nav className="space-y-1.5 flex-1 overflow-y-auto lab-scroll">
+              {NAV_ITEMS.map((item) => {
+                const Icon = item.icon;
+                const isActive = !reviewSession && view === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => navigate(item.id)}
+                    className={`w-full min-h-[48px] flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
+                      isActive
+                        ? isMaterialYou
+                          ? 'm3-nav-pill font-bold'
+                          : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white font-bold shadow-md shadow-indigo-600/20'
+                        : isMaterialYou
+                          ? 'm3-nav-idle text-slate-700 hover:text-slate-950 hover:bg-black/5 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/8'
+                          : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <Icon className="w-5 h-5 shrink-0" />
+                    <span>{item.label}</span>
+                  </button>
+                );
+              })}
+            </nav>
+
+            <div className="pt-4 border-t border-slate-900/10 dark:border-white/12 space-y-2">
+              <div
+                className="grid grid-cols-2 gap-1 p-1 ui-segmented"
+                role="radiogroup"
+                aria-label="Color theme"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={!isDark}
+                  data-active={!isDark}
+                  onClick={() => setTheme('light')}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+                >
+                  <Sun className="w-3.5 h-3.5 shrink-0" />
+                  Light
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={isDark}
+                  data-active={isDark}
+                  onClick={() => setTheme('dark')}
+                  className="min-h-[40px] inline-flex items-center justify-center gap-1.5 px-2.5 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+                >
+                  <Moon className="w-3.5 h-3.5 shrink-0" />
+                  Dark
+                </button>
+              </div>
+
+              {googleUser ? (
+                <div className="rounded-xl liquid-glass-inset px-3 py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-xs font-bold text-slate-900 dark:text-white truncate">
+                      {googleUser.displayName || 'Google account'}
+                    </p>
+                    {googleUser.email && (
+                      <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                        {googleUser.email}
+                      </p>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void handleGoogleSignOut()}
+                    aria-label="Sign out"
+                    title="Sign out"
+                    className="min-h-[36px] min-w-[36px] shrink-0 flex items-center justify-center ui-icon-btn cursor-pointer"
+                  >
+                    <LogOut className="w-4 h-4" />
+                  </button>
+                </div>
+              ) : (
+                <GoogleSignInButton
+                  onClick={() => void handleGoogleSignIn()}
+                  loading={isGoogleSigningIn}
+                  label="Sign in with Google"
+                  className="w-full"
+                />
+              )}
+
+              <button
+                type="button"
+                onClick={() => navigate('settings')}
+                className={`w-full min-h-[48px] flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
+                  !reviewSession && view === 'settings'
+                    ? isMaterialYou
+                      ? 'm3-nav-pill font-bold'
+                      : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white font-bold shadow-md shadow-indigo-600/20'
+                    : isMaterialYou
+                      ? 'm3-nav-idle text-slate-700 hover:text-slate-950 hover:bg-black/5 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/8'
+                      : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10'
+                }`}
+              >
+                <Settings className="w-5 h-5 shrink-0" />
+                <span>Settings</span>
+              </button>
+              <PWAInstallButton variant="drawer" />
+            </div>
+          </aside>
+        </div>
+      )}
+
+      {/* Main Workspace Column */}
+      <div className="flex-1 min-w-0 flex flex-col">
+        <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          {reviewSession ? (
+            <ReviewSessionView
+              session={reviewSession}
+              concepts={state.c}
+              allCaughtUpToday={getDueConcepts(state.c).length === 0}
+              onReveal={revealReviewCard}
+              onGrade={gradeReviewCard}
+              onFinish={() => {
+                setReviewSession(null);
+                setView('home');
+              }}
+            />
+          ) : view === 'home' ? (
+            <HomeView
+              state={state}
+              isDark={isDark}
+              onStartReview={startReview}
+              onOpenCapture={() => setActiveModal({ type: 'capture' })}
+              onOpenMistakeModal={(prefill) =>
+                setActiveModal({ type: 'trap', prefill })
+              }
+              onStartSundayTrapDrill={() => startDrillDeck('traps')}
+              onUpdateReminderTime={(time) =>
+                setState((prev) => ({ ...prev, rt: time }))
+              }
+              onExportAllCalendar={() =>
+                handleExportCalendar(state.c.map((c) => c.id))
+              }
+              onOpenDataModal={() => setActiveModal({ type: 'data' })}
+              onOpenCompletedVault={() => {
+                setVaultTab('completed');
+                setReviewSession(null);
+                setDrillSession(null);
+                setView('vault');
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              onOpenBacklog={() => navigate('backlog')}
+            />
+          ) : view === 'vault' ? (
+            <VaultView
+              concepts={state.c}
+              isDark={isDark}
+              activeTab={vaultTab}
+              onTabChange={setVaultTab}
+              onDeleteConcept={handleDeleteConcept}
+              onRestartConcept={handleRestartConcept}
+              onExportConceptCalendar={(id) => handleExportCalendar([id])}
+              onOpenCapture={() => setActiveModal({ type: 'capture' })}
+            />
+          ) : view === 'mist' ? (
+            <MistakesView
+              mistakes={state.m}
+              onOpenTrapModal={(prefill) =>
+                setActiveModal({ type: 'trap', prefill })
+              }
+              onStartTrapFlashcards={() => startDrillDeck('traps')}
+              onCycleSeverity={handleCycleSeverity}
+              onDeleteMistake={handleDeleteMistake}
+            />
+          ) : view === 'backlog' ? (
+            <BacklogView
+              entries={state.bl}
+              isDark={isDark}
+              onOpenCheckin={() =>
+                setActiveModal({ type: 'backlog', isDailyAuto: false })
+              }
+              onQuickAdjust={handleQuickAdjustBacklog}
+              onDeleteEntry={handleDeleteBacklogEntry}
+            />
+          ) : view === 'drill' ? (
+            <DrillView
+              concepts={state.c}
+              mistakes={state.m}
+              deck={drillSession}
+              onStartDeck={startDrillDeck}
+              onRevealDeckCard={revealDrillCard}
+              onGradeDeckCard={gradeDrillCard}
+              onCloseDeck={() => {
+                const backTo = drillSession?.origin === 'mist' ? 'mist' : 'drill';
+                setDrillSession(null);
+                setView(backTo);
+              }}
+              onSaveQuizTrap={handleSaveQuizTrap}
+            />
+          ) : view === 'formulas' ? (
+            <FormulaGuideView onToast={showToast} />
+          ) : view === 'developer' ? (
+            <DeveloperView googleUser={googleUser} onToast={showToast} />
+          ) : view === 'settings' ? (
+            <SettingsView
+              state={state}
+              isDark={isDark}
+              onUpdatePrefs={handleUpdatePrefs}
+              onResetPrefs={handleResetPrefs}
+              onUpdateReminderTime={(time) =>
+                setState((prev) => ({ ...prev, rt: time }))
+              }
+              onExportAllCalendar={() =>
+                handleExportCalendar(state.c.map((c) => c.id))
+              }
+              googleUser={googleUser}
+              needsGoogleAuth={needsGoogleAuth}
+              isGoogleSigningIn={isGoogleSigningIn}
+              onGoogleSignIn={handleGoogleSignIn}
+              onConnectGoogleCalendar={handleConnectGoogleCalendar}
+              onGoogleSignOut={handleGoogleSignOut}
+              onOpenBacklogCheckin={() =>
+                setActiveModal({ type: 'backlog', isDailyAuto: false })
+              }
+              onExportJSON={handleExportJSON}
+              onImportJSON={handleImportJSON}
+              onClearAll={handleClearAll}
+              onLoadSample={handleLoadSample}
+              onToast={showToast}
+            />
+          ) : (
+            <PlaybookView isDark={isDark} onToast={showToast} />
+          )}
+        </main>
+
+        {/* Quiet Luminous Footer */}
+        <footer className="border-t border-slate-900/10 dark:border-white/12 py-5 mt-8">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-600 dark:text-slate-300">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <Flame className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+              JEE Recall OS · 1-3-7-21 Active Recall Scheduler
+            </span>
+            <div className="flex items-center gap-5">
+              <PWAInstallButton variant="footer" />
+              <button
+                type="button"
+                onClick={() => navigate('settings')}
+                className="inline-flex items-center gap-1.5 font-semibold text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white transition-colors cursor-pointer"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                Settings
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveModal({ type: 'data' })}
+                className="inline-flex items-center gap-1.5 font-semibold ui-accent-text hover:opacity-80 transition-opacity cursor-pointer"
+              >
+                <Database className="w-3.5 h-3.5" />
+                Data &amp; Backup
+              </button>
+            </div>
+          </div>
+        </footer>
+      </div>
+
+      <OfflineIndicator />
+
+      {/* Active Modals */}
+      {activeModal?.type === 'capture' && (
+        <CaptureConceptModal
+          defaultSubject={state.st.lastSub || state.prefs.defaultSubject}
+          defaultChapter={state.st.lastCh || ''}
+          onOpenFormulaGuide={() => {
+            setActiveModal(null);
+            navigate('formulas');
+          }}
+          onClose={() => setActiveModal(null)}
+          onSave={handleSaveConcept}
+          onToast={showToast}
+        />
+      )}
+
+      {activeModal?.type === 'replay' && (
+        <ReplayModal
+          concept={activeModal.concept}
+          reminderTime={state.rt}
+          replaySound={state.prefs.replaySound}
+          onUpdateReminderTime={(time) =>
+            setState((prev) => ({ ...prev, rt: time }))
+          }
+          onExportConceptCalendar={(id) => handleExportCalendar([id])}
+          onClose={() => setActiveModal(null)}
+          onToast={showToast}
+        />
+      )}
+
+      {activeModal?.type === 'trap' && (
+        <LogTrapModal
+          prefill={activeModal.prefill}
+          defaultSubject={state.prefs.defaultSubject}
+          onClose={() => setActiveModal(null)}
+          onSave={handleSaveTrap}
+          onToast={showToast}
+        />
+      )}
+
+      {activeModal?.type === 'forgot' && (
+        <ForgotPromptModal
+          concept={activeModal.concept}
+          onLogTrap={() =>
+            setActiveModal({
+              type: 'trap',
+              prefill: {
+                sub: activeModal.concept.sub,
+                ch: activeModal.concept.ch,
+                cn: activeModal.concept.t,
+                cat: 'Formula forgotten',
+              },
+            })
+          }
+          onSkip={() => setActiveModal(null)}
+        />
+      )}
+
+      {activeModal?.type === 'backlog' && (
+        <BacklogCheckinModal
+          entries={state.bl}
+          isDailyAuto={activeModal.isDailyAuto}
+          onSave={handleSaveBacklog}
+          onSkip={
+            activeModal.isDailyAuto
+              ? handleSkipBacklogToday
+              : () => setActiveModal(null)
+          }
+        />
+      )}
+
+      {activeModal?.type === 'calendar' && (
+        <CalendarSyncModal
+          concepts={state.c.filter((c) => activeModal.conceptIds.includes(c.id))}
+          reminderTime={state.rt}
+          googleUser={googleUser}
+          needsAuth={needsGoogleAuth}
+          isSigningIn={isGoogleSigningIn}
+          onUpdateReminderTime={(time) =>
+            setState((prev) => ({ ...prev, rt: time }))
+          }
+          onGoogleSignIn={handleConnectGoogleCalendar}
+          onGoogleSignOut={handleGoogleSignOut}
+          onAuthExpired={handleGoogleAuthExpired}
+          onClose={() => setActiveModal(null)}
+          onToast={showToast}
+        />
+      )}
+
+      {activeModal?.type === 'data' && (
+        <DataBackupModal
+          state={state}
+          onExportJSON={handleExportJSON}
+          onImportJSON={handleImportJSON}
+          onClearAll={handleClearAll}
+          onLoadSample={handleLoadSample}
+          onClose={() => setActiveModal(null)}
+          onToast={showToast}
+        />
+      )}
+
+      {/* Daily Review Completion Confetti */}
+      <ConfettiBurst triggerId={confettiTrigger} />
+        </>
+      )}
+
+      {/* Toast Notification */}
+      {toastMsg && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] liquid-glass-strong rounded-full! px-5 py-2.5 text-xs sm:text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap"
+        >
+          {toastMsg}
+        </div>
+      )}
+    </div>
+  );
+}

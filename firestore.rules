@@ -1,0 +1,802 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 0: Global Default-Deny Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // Reusable Hardened Global Helpers
+    // =========================================================================
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateId(dateKey) {
+      return dateKey is string && dateKey.size() == 10 && dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isOptionalDate(val) {
+      return val is string && val.size() <= 10 && val.matches('^([0-9]{4}-[0-9]{2}-[0-9]{2})?$');
+    }
+
+    function isValidTimeHHMM(val) {
+      return val is string && val.size() == 5 && val.matches('^[0-2][0-9]:[0-5][0-9]$');
+    }
+
+    function isValidSubject(val) {
+      return val is string && val.size() <= 32 && val in [
+        'Physics',
+        'Physical Chem',
+        'Organic Chem',
+        'Inorganic Chem',
+        'Maths'
+      ];
+    }
+
+    function isValidOptionalSubject(val) {
+      return val is string && val.size() <= 32 && (val == '' || isValidSubject(val));
+    }
+
+    function isValidMistakeCategory(val) {
+      return val is string && val.size() <= 40 && val in [
+        'Formula forgotten',
+        'Sign / unit trap',
+        'Calculation slip',
+        'Misread question',
+        'No derivation clarity'
+      ];
+    }
+
+    function isValidSeverity(val) {
+      return val is string && val.size() <= 10 && val in ['HIGH', 'MED', 'FIXED'];
+    }
+
+    function isValidExamTarget(val) {
+      return val is string && val.size() <= 24 && val in ['JEE Main', 'JEE Advanced', 'Both'];
+    }
+
+    function isValidTheme(val) {
+      return val is string && val.size() <= 10 && val in ['light', 'dark'];
+    }
+
+    function isValidUiStyle(val) {
+      return val is string && val.size() <= 20 && val in ['liquid-glass', 'material-you'];
+    }
+
+    function isValidAccessStatus(val) {
+      return val is string && val.size() <= 16 && val in ['pending', 'approved', 'rejected', 'blocked'];
+    }
+
+    function isValidMessageType(val) {
+      return val is string && val.size() <= 16 && val in ['message', 'bug', 'suggestion'];
+    }
+
+    function isValidMessageStatus(val) {
+      return val is string && val.size() <= 16 && val in ['OPEN', 'REVIEWED', 'RESOLVED'];
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    // Bootstrapped developer/admin check (strictly requires verified email or trusted /admins doc)
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'abhisheknvs1744@gmail.com'
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // Master Access Gate: admin or explicitly approved student (blocking instantly revokes access)
+    function isApprovedUser(userId) {
+      return isAdmin() || (
+        exists(/databases/$(database)/documents/accessControl/$(userId))
+        && get(/databases/$(database)/documents/accessControl/$(userId)).data.status == 'approved'
+      );
+    }
+
+    function userProfileExistsAfter(userId) {
+      return existsAfter(/databases/$(database)/documents/users/$(userId));
+    }
+
+    // =========================================================================
+    // Entity Validation Blueprints (Synchronized with firebase-blueprint.json)
+    // =========================================================================
+    function isValidAccessControl(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'email',
+        'displayName',
+        'examTarget',
+        'note',
+        'status',
+        'blockReason',
+        'reviewedBy',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'email',
+        'displayName',
+        'examTarget',
+        'note',
+        'status',
+        'blockReason',
+        'reviewedBy',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.uid == userId
+      && data.email is string && data.email.size() <= 254
+      && data.displayName is string && data.displayName.size() <= 120
+      && isValidExamTarget(data.examTarget)
+      && data.note is string && data.note.size() <= 500
+      && isValidAccessStatus(data.status)
+      && data.blockReason is string && data.blockReason.size() <= 300
+      && data.reviewedBy is string && data.reviewedBy.size() <= 254
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDeveloperMessage(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'senderEmail',
+        'senderName',
+        'type',
+        'title',
+        'body',
+        'status',
+        'adminReply',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'senderEmail',
+        'senderName',
+        'type',
+        'title',
+        'body',
+        'status',
+        'adminReply',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.senderEmail is string && data.senderEmail.size() <= 254
+      && data.senderName is string && data.senderName.size() <= 120
+      && isValidMessageType(data.type)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+      && isValidMessageStatus(data.status)
+      && data.adminReply is string && data.adminReply.size() <= 2000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'email',
+        'displayName',
+        'reminderTime',
+        'streak',
+        'lastActiveDate',
+        'lastMistakeDate',
+        'lastBacklogDate',
+        'lastSub',
+        'lastCh',
+        'dailyGoal',
+        'defaultSubject',
+        'backlogAutoPrompt',
+        'replaySound',
+        'examTarget',
+        'examDate',
+        'theme',
+        'uiStyle',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'email',
+        'displayName',
+        'reminderTime',
+        'streak',
+        'lastActiveDate',
+        'lastMistakeDate',
+        'lastBacklogDate',
+        'lastSub',
+        'lastCh',
+        'dailyGoal',
+        'defaultSubject',
+        'backlogAutoPrompt',
+        'replaySound',
+        'examTarget',
+        'examDate',
+        'theme',
+        'uiStyle',
+        'conceptsTotal',
+        'conceptsMastered',
+        'conceptsDue',
+        'trapsTotal',
+        'trapsActive',
+        'backlogTotal',
+        'totalReviews',
+        'activeDays',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.uid)
+      && data.uid == userId
+      && data.uid == request.auth.uid
+      && data.email is string && data.email.size() <= 254
+      && data.displayName is string && data.displayName.size() <= 120
+      && isValidTimeHHMM(data.reminderTime)
+      && data.streak is int && data.streak >= 0 && data.streak <= 10000
+      && isOptionalDate(data.lastActiveDate)
+      && isOptionalDate(data.lastMistakeDate)
+      && isOptionalDate(data.lastBacklogDate)
+      && isValidOptionalSubject(data.lastSub)
+      && data.lastCh is string && data.lastCh.size() <= 120
+      && data.dailyGoal is int && data.dailyGoal >= 1 && data.dailyGoal <= 100
+      && isValidSubject(data.defaultSubject)
+      && data.backlogAutoPrompt is bool
+      && data.replaySound is bool
+      && isValidExamTarget(data.examTarget)
+      && isOptionalDate(data.examDate)
+      && isValidTheme(data.theme)
+      && isValidUiStyle(data.uiStyle)
+      && (!('conceptsTotal' in data) || (data.conceptsTotal is int && data.conceptsTotal >= 0 && data.conceptsTotal <= 5000))
+      && (!('conceptsMastered' in data) || (data.conceptsMastered is int && data.conceptsMastered >= 0 && data.conceptsMastered <= 5000))
+      && (!('conceptsDue' in data) || (data.conceptsDue is int && data.conceptsDue >= 0 && data.conceptsDue <= 5000))
+      && (!('trapsTotal' in data) || (data.trapsTotal is int && data.trapsTotal >= 0 && data.trapsTotal <= 5000))
+      && (!('trapsActive' in data) || (data.trapsActive is int && data.trapsActive >= 0 && data.trapsActive <= 5000))
+      && (!('backlogTotal' in data) || (data.backlogTotal is int && data.backlogTotal >= 0 && data.backlogTotal <= 4995))
+      && (!('totalReviews' in data) || (data.totalReviews is int && data.totalReviews >= 0 && data.totalReviews <= 100000))
+      && (!('activeDays' in data) || (data.activeDays is int && data.activeDays >= 0 && data.activeDays <= 10000))
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidConcept(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'sub',
+        'ch',
+        't',
+        'f',
+        'h',
+        'k',
+        'lr',
+        'due',
+        'rc',
+        'doneAt',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'sub',
+        'ch',
+        't',
+        'f',
+        'h',
+        'k',
+        'lr',
+        'due',
+        'rc',
+        'doneAt',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == userId
+      && data.ownerId == request.auth.uid
+      && isValidSubject(data.sub)
+      && data.ch is string && data.ch.size() >= 1 && data.ch.size() <= 120
+      && data.t is string && data.t.size() >= 1 && data.t.size() <= 200
+      && data.f is string && data.f.size() <= 1500
+      && data.h is string && data.h.size() <= 1500
+      && data.k is int && data.k >= 0 && data.k <= 4
+      && isOptionalDate(data.lr)
+      && isOptionalDate(data.due)
+      && data.rc is int && data.rc >= 0 && data.rc <= 1000
+      && isOptionalDate(data.doneAt)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidMistake(data, userId) {
+      return data.keys().hasAll([
+        'ownerId',
+        'sub',
+        'ch',
+        'cn',
+        'cat',
+        'what',
+        'rule',
+        'sev',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'sub',
+        'ch',
+        'cn',
+        'cat',
+        'what',
+        'rule',
+        'sev',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == userId
+      && data.ownerId == request.auth.uid
+      && isValidSubject(data.sub)
+      && data.ch is string && data.ch.size() >= 1 && data.ch.size() <= 120
+      && data.cn is string && data.cn.size() <= 200
+      && isValidMistakeCategory(data.cat)
+      && data.what is string && data.what.size() >= 1 && data.what.size() <= 1500
+      && data.rule is string && data.rule.size() <= 1500
+      && isValidSeverity(data.sev)
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidBacklogLog(data, userId, dateKey) {
+      return data.keys().hasAll([
+        'ownerId',
+        'date',
+        'physics',
+        'physicalChem',
+        'organicChem',
+        'inorganicChem',
+        'maths',
+        'total',
+        'note',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'date',
+        'physics',
+        'physicalChem',
+        'organicChem',
+        'inorganicChem',
+        'maths',
+        'total',
+        'note',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == userId
+      && data.ownerId == request.auth.uid
+      && isValidDateId(data.date)
+      && data.date == dateKey
+      && data.physics is int && data.physics >= 0 && data.physics <= 999
+      && data.physicalChem is int && data.physicalChem >= 0 && data.physicalChem <= 999
+      && data.organicChem is int && data.organicChem >= 0 && data.organicChem <= 999
+      && data.inorganicChem is int && data.inorganicChem >= 0 && data.inorganicChem <= 999
+      && data.maths is int && data.maths >= 0 && data.maths <= 999
+      && data.total is int && data.total == (data.physics + data.physicalChem + data.organicChem + data.inorganicChem + data.maths)
+      && data.note is string && data.note.size() <= 500
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidActivityLog(data, userId, dateKey) {
+      return data.keys().hasAll([
+        'ownerId',
+        'date',
+        'count',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'date',
+        'count',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && data.ownerId == userId
+      && data.ownerId == request.auth.uid
+      && isValidDateId(data.date)
+      && data.date == dateKey
+      && data.count is int && data.count >= 0 && data.count <= 1000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    // =========================================================================
+    // Collection Rules: /admins/{adminId} (Console/Server Managed Only)
+    // =========================================================================
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && isValidId(adminId) && isOwner(adminId);
+      allow list: if false;
+      allow create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // Collection Rules: /accessControl/{userId} (Join Request, Approval & Block)
+    // =========================================================================
+    match /accessControl/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidAccessControl(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && (
+          // Student self-registration: strictly pending only, cannot self-approve
+          (
+            isVerifiedOwner(userId)
+            && incoming().uid == request.auth.uid
+            && incoming().status == 'pending'
+            && incoming().blockReason == ''
+            && incoming().reviewedBy == ''
+          )
+          ||
+          // Developer admin creating/seeding an approval or block record for a user
+          isAdmin()
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidAccessControl(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          // Tier 1: Verified developer admin approving, rejecting, blocking, or unblocking
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status',
+              'blockReason',
+              'reviewedBy',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Tier 2: Rejected student re-submitting a join request (blocked users can NEVER resubmit)
+          (
+            isVerifiedOwner(userId)
+            && existing().status == 'rejected'
+            && incoming().status == 'pending'
+            && incoming().blockReason == ''
+            && incoming().reviewedBy == ''
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'displayName',
+              'examTarget',
+              'note',
+              'status',
+              'blockReason',
+              'reviewedBy',
+              'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // =========================================================================
+    // Collection Rules: /developerMessages/{messageId} (Messages, Bugs, Updates)
+    // =========================================================================
+    match /developerMessages/{messageId} {
+      allow get: if isSignedIn() && isValidId(messageId) && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(messageId)
+        && isValidDeveloperMessage(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().status == 'OPEN'
+        && incoming().adminReply == ''
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isApprovedUser(request.auth.uid);
+
+      allow update: if isAdmin()
+        && isValidId(messageId)
+        && isValidDeveloperMessage(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'adminReply',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(messageId) && (
+        (existing().ownerId == request.auth.uid && isApprovedUser(request.auth.uid))
+        || isAdmin()
+      );
+    }
+
+    // =========================================================================
+    // Collection Rules: /users/{userId} and Private Subcollections
+    // =========================================================================
+    match /users/{userId} {
+      // PII Isolation + Approval Gate: static ID validation first, then approved owner or verified admin
+      allow get: if isSignedIn() && isValidId(userId) && (
+        isAdmin() || (isOwner(userId) && isApprovedUser(userId))
+      );
+      allow list: if isAdmin();
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isApprovedUser(userId);
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isApprovedUser(userId)
+        && (
+          // Action: Sync study progress, streak, summary metrics, and last-used metadata
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'streak',
+            'lastActiveDate',
+            'lastMistakeDate',
+            'lastBacklogDate',
+            'lastSub',
+            'lastCh',
+            'conceptsTotal',
+            'conceptsMastered',
+            'conceptsDue',
+            'trapsTotal',
+            'trapsActive',
+            'backlogTotal',
+            'totalReviews',
+            'activeDays',
+            'updatedAt'
+          ])
+          ||
+          // Action: Update user preferences, reminder time, or account display info
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'displayName',
+            'reminderTime',
+            'dailyGoal',
+            'defaultSubject',
+            'backlogAutoPrompt',
+            'replaySound',
+            'examTarget',
+            'examDate',
+            'theme',
+            'uiStyle',
+            'updatedAt'
+          ])
+          ||
+          // Action: Combined state/backup restore by owner
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'email',
+            'displayName',
+            'reminderTime',
+            'streak',
+            'lastActiveDate',
+            'lastMistakeDate',
+            'lastBacklogDate',
+            'lastSub',
+            'lastCh',
+            'dailyGoal',
+            'defaultSubject',
+            'backlogAutoPrompt',
+            'replaySound',
+            'examTarget',
+            'examDate',
+            'theme',
+            'uiStyle',
+            'conceptsTotal',
+            'conceptsMastered',
+            'conceptsDue',
+            'trapsTotal',
+            'trapsActive',
+            'backlogTotal',
+            'totalReviews',
+            'activeDays',
+            'updatedAt'
+          ])
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isApprovedUser(userId);
+
+      // Subcollection: 1-3-7-21 Concepts
+      match /concepts/{conceptId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(conceptId) && (
+          isAdmin() || (isOwner(userId) && isApprovedUser(userId))
+        );
+        allow list: if isSignedIn() && isValidId(userId) && (
+          isAdmin()
+          || (isOwner(userId) && existing().ownerId == request.auth.uid && isApprovedUser(userId))
+        );
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(conceptId)
+          && isValidConcept(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isApprovedUser(userId)
+          && userProfileExistsAfter(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(conceptId)
+          && isValidConcept(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isApprovedUser(userId)
+          && (
+            // Action: Grade recall review or restart 1-3-7-21 schedule
+            incoming().diff(existing()).affectedKeys().hasOnly(['k', 'lr', 'due', 'rc', 'doneAt', 'updatedAt'])
+            ||
+            // Action: Edit concept content
+            incoming().diff(existing()).affectedKeys().hasOnly(['sub', 'ch', 't', 'f', 'h', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(conceptId) && isApprovedUser(userId);
+      }
+
+      // Subcollection: Trap Diary Mistakes
+      match /mistakes/{mistakeId} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidId(mistakeId) && (
+          isAdmin() || (isOwner(userId) && isApprovedUser(userId))
+        );
+        allow list: if isSignedIn() && isValidId(userId) && (
+          isAdmin()
+          || (isOwner(userId) && existing().ownerId == request.auth.uid && isApprovedUser(userId))
+        );
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(mistakeId)
+          && isValidMistake(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isApprovedUser(userId)
+          && userProfileExistsAfter(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(mistakeId)
+          && isValidMistake(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isApprovedUser(userId)
+          && (
+            // Action: Cycle trap severity
+            incoming().diff(existing()).affectedKeys().hasOnly(['sev', 'updatedAt'])
+            ||
+            // Action: Edit trap details
+            incoming().diff(existing()).affectedKeys().hasOnly(['sub', 'ch', 'cn', 'cat', 'what', 'rule', 'sev', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(mistakeId) && isApprovedUser(userId);
+      }
+
+      // Subcollection: Daily Backlog Logs
+      match /backlogLogs/{dateKey} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidDateId(dateKey) && (
+          isAdmin() || (isOwner(userId) && isApprovedUser(userId))
+        );
+        allow list: if isSignedIn() && isValidId(userId) && (
+          isAdmin()
+          || (isOwner(userId) && existing().ownerId == request.auth.uid && isApprovedUser(userId))
+        );
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateId(dateKey)
+          && isValidBacklogLog(incoming(), userId, dateKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isApprovedUser(userId)
+          && userProfileExistsAfter(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateId(dateKey)
+          && isValidBacklogLog(incoming(), userId, dateKey)
+          && incoming().ownerId == existing().ownerId
+          && incoming().date == existing().date
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isApprovedUser(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'physics',
+            'physicalChem',
+            'organicChem',
+            'inorganicChem',
+            'maths',
+            'total',
+            'note',
+            'updatedAt'
+          ]);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidDateId(dateKey) && isApprovedUser(userId);
+      }
+
+      // Subcollection: Daily Review Activity Logs
+      match /activityLogs/{dateKey} {
+        allow get: if isSignedIn() && isValidId(userId) && isValidDateId(dateKey) && (
+          isAdmin() || (isOwner(userId) && isApprovedUser(userId))
+        );
+        allow list: if isSignedIn() && isValidId(userId) && (
+          isAdmin()
+          || (isOwner(userId) && existing().ownerId == request.auth.uid && isApprovedUser(userId))
+        );
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateId(dateKey)
+          && isValidActivityLog(incoming(), userId, dateKey)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && isApprovedUser(userId)
+          && userProfileExistsAfter(userId);
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidDateId(dateKey)
+          && isValidActivityLog(incoming(), userId, dateKey)
+          && incoming().ownerId == existing().ownerId
+          && incoming().date == existing().date
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && isApprovedUser(userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAt']);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidDateId(dateKey) && isApprovedUser(userId);
+      }
+    }
+  }
+}

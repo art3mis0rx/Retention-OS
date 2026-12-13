@@ -1,0 +1,6 @@
+{
+  "name": "JEE Recall OS",
+  "description": "Active-recall spaced repetition, 1-3-7-21 scheduler, Trap Diary, and JEE mixed quiz coach.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

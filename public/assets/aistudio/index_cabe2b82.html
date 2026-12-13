@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
+    />
+    <title>JEE Recall OS</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script
+      type="module"
+      src="https://unpkg.com/ionicons@7.1.0/dist/ionicons/ionicons.esm.js"
+    ></script>
+    <script
+      nomodule
+      src="https://unpkg.com/ionicons@7.1.0/dist/ionicons/ionicons.js"
+    ></script>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="ambient-layer">
+      <div class="grid-lines"></div>
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+    </div>
+
+    <div class="sidebar-overlay" id="ov" onclick="side(0)"></div>
+    <aside class="sidebar" id="side">
+      <h1>JEE Recall OS</h1>
+      <div id="sn"></div>
+      <hr />
+      <div
+        class="nav-item"
+        onclick="
+          side(0);
+          fD();
+        "
+      >
+        <ion-icon name="settings-outline"></ion-icon>Data &amp; Backup
+      </div>
+    </aside>
+
+    <div class="app-shell">
+      <header class="top-bar">
+        <div class="menu-trigger" onclick="side(1)">
+          <ion-icon name="menu-outline"></ion-icon
+          ><span>JEE <b>Recall</b></span>
+        </div>
+        <button class="pri" onclick="fC()">+ Capture</button>
+      </header>
+      <main class="content" id="cnt"><div id="m"></div></main>
+    </div>
+
+    <div id="mo" onclick="if (event.target === this) cm();">
+      <div id="mb"></div>
+    </div>
+    <div id="ts"></div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

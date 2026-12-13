@@ -1,0 +1,661 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user profile, streak state, reminder time, and synced study preferences for a JEE Recall OS learner.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified Google account email address (PII, owner-only).",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in account controls.",
+          "maxLength": 120
+        },
+        "reminderTime": {
+          "type": "string",
+          "description": "Default 24-hour reminder time in HH:mm format.",
+          "pattern": "^[0-2][0-9]:[0-5][0-9]$",
+          "maxLength": 5
+        },
+        "streak": {
+          "type": "integer",
+          "description": "Current consecutive active review streak in days."
+        },
+        "lastActiveDate": {
+          "type": "string",
+          "description": "Most recent active review date (YYYY-MM-DD or empty).",
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "maxLength": 10
+        },
+        "lastMistakeDate": {
+          "type": "string",
+          "description": "Most recent trap log date (YYYY-MM-DD or empty).",
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "maxLength": 10
+        },
+        "lastBacklogDate": {
+          "type": "string",
+          "description": "Most recent daily backlog check-in or skip date (YYYY-MM-DD or empty).",
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "maxLength": 10
+        },
+        "lastSub": {
+          "type": "string",
+          "description": "Most recently captured subject.",
+          "enum": ["", "Physics", "Physical Chem", "Organic Chem", "Inorganic Chem", "Maths"],
+          "maxLength": 32
+        },
+        "lastCh": {
+          "type": "string",
+          "description": "Most recently captured chapter name.",
+          "maxLength": 120
+        },
+        "dailyGoal": {
+          "type": "integer",
+          "description": "Daily recall target count (1 to 100)."
+        },
+        "defaultSubject": {
+          "type": "string",
+          "description": "Default subject preselected when capturing concepts.",
+          "enum": ["Physics", "Physical Chem", "Organic Chem", "Inorganic Chem", "Maths"],
+          "maxLength": 32
+        },
+        "backlogAutoPrompt": {
+          "type": "boolean",
+          "description": "Whether the daily backlog check-in modal prompts automatically."
+        },
+        "replaySound": {
+          "type": "boolean",
+          "description": "Whether the 2-minute replay timer plays a completion chime."
+        },
+        "examTarget": {
+          "type": "string",
+          "description": "Selected JEE exam target.",
+          "enum": ["JEE Main", "JEE Advanced", "Both"],
+          "maxLength": 24
+        },
+        "examDate": {
+          "type": "string",
+          "description": "Target exam date in YYYY-MM-DD format or empty string.",
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "maxLength": 10
+        },
+        "theme": {
+          "type": "string",
+          "description": "Color mode preference.",
+          "enum": ["light", "dark"],
+          "maxLength": 10
+        },
+        "uiStyle": {
+          "type": "string",
+          "description": "Active UI design language.",
+          "enum": ["liquid-glass", "material-you"],
+          "maxLength": 20
+        },
+        "conceptsTotal": {
+          "type": "integer",
+          "description": "Total number of tracked concepts (0 to 5000)."
+        },
+        "conceptsMastered": {
+          "type": "integer",
+          "description": "Number of concepts that completed the 1-3-7-21 cycle (0 to 5000)."
+        },
+        "conceptsDue": {
+          "type": "integer",
+          "description": "Number of concepts currently due for review (0 to 5000)."
+        },
+        "trapsTotal": {
+          "type": "integer",
+          "description": "Total number of logged Trap Diary mistakes (0 to 5000)."
+        },
+        "trapsActive": {
+          "type": "integer",
+          "description": "Number of unresolved Trap Diary mistakes (0 to 5000)."
+        },
+        "backlogTotal": {
+          "type": "integer",
+          "description": "Latest total pending backlog count across subjects (0 to 4995)."
+        },
+        "totalReviews": {
+          "type": "integer",
+          "description": "Total cumulative reviews/actions logged across all days (0 to 100000)."
+        },
+        "activeDays": {
+          "type": "integer",
+          "description": "Total distinct days with at least one logged review (0 to 10000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the user profile was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "reminderTime",
+        "streak",
+        "lastActiveDate",
+        "lastMistakeDate",
+        "lastBacklogDate",
+        "lastSub",
+        "lastCh",
+        "dailyGoal",
+        "defaultSubject",
+        "backlogAutoPrompt",
+        "replaySound",
+        "examTarget",
+        "examDate",
+        "theme",
+        "uiStyle",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Concept": {
+      "title": "Concept",
+      "description": "A JEE concept tracked through the 1-3-7-21 spaced-repetition active recall cycle.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning learner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sub": {
+          "type": "string",
+          "description": "JEE subject category.",
+          "enum": ["Physics", "Physical Chem", "Organic Chem", "Inorganic Chem", "Maths"],
+          "maxLength": 32
+        },
+        "ch": {
+          "type": "string",
+          "description": "Chapter title.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "t": {
+          "type": "string",
+          "description": "Concept title.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "f": {
+          "type": "string",
+          "description": "Core formula text or LaTeX.",
+          "maxLength": 1500
+        },
+        "h": {
+          "type": "string",
+          "description": "Derivation intuition or recall cue.",
+          "maxLength": 1500
+        },
+        "k": {
+          "type": "integer",
+          "description": "1-3-7-21 mastery stage from 0 (Day 1) to 4 (Mastered)."
+        },
+        "lr": {
+          "type": "string",
+          "description": "Last reviewed date in YYYY-MM-DD format or empty.",
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "maxLength": 10
+        },
+        "due": {
+          "type": "string",
+          "description": "Next review due date in YYYY-MM-DD format or empty when mastered.",
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "maxLength": 10
+        },
+        "rc": {
+          "type": "integer",
+          "description": "Total number of times the concept was forgotten and reset."
+        },
+        "doneAt": {
+          "type": "string",
+          "description": "Date completed (YYYY-MM-DD) or empty string.",
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the concept was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the concept was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "sub",
+        "ch",
+        "t",
+        "f",
+        "h",
+        "k",
+        "lr",
+        "due",
+        "rc",
+        "doneAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Mistake": {
+      "title": "Mistake",
+      "description": "A Trap Diary entry capturing an exam mistake and the golden rule preventing it.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning learner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "sub": {
+          "type": "string",
+          "description": "JEE subject category.",
+          "enum": ["Physics", "Physical Chem", "Organic Chem", "Inorganic Chem", "Maths"],
+          "maxLength": 32
+        },
+        "ch": {
+          "type": "string",
+          "description": "Chapter name.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "cn": {
+          "type": "string",
+          "description": "Optional concept name.",
+          "maxLength": 200
+        },
+        "cat": {
+          "type": "string",
+          "description": "Mistake category.",
+          "enum": [
+            "Formula forgotten",
+            "Sign / unit trap",
+            "Calculation slip",
+            "Misread question",
+            "No derivation clarity"
+          ],
+          "maxLength": 40
+        },
+        "what": {
+          "type": "string",
+          "description": "Description of what went wrong.",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "rule": {
+          "type": "string",
+          "description": "Golden rule check to prevent recurrence.",
+          "maxLength": 1500
+        },
+        "sev": {
+          "type": "string",
+          "description": "Trap severity status.",
+          "enum": ["HIGH", "MED", "FIXED"],
+          "maxLength": 10
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the trap was logged."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the trap was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "sub",
+        "ch",
+        "cn",
+        "cat",
+        "what",
+        "rule",
+        "sev",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BacklogLog": {
+      "title": "BacklogLog",
+      "description": "Daily per-subject backlog check-in snapshot keyed by YYYY-MM-DD.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning learner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Check-in date in YYYY-MM-DD format matching document ID.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "physics": {
+          "type": "integer",
+          "description": "Physics backlog count (0 to 999)."
+        },
+        "physicalChem": {
+          "type": "integer",
+          "description": "Physical Chemistry backlog count (0 to 999)."
+        },
+        "organicChem": {
+          "type": "integer",
+          "description": "Organic Chemistry backlog count (0 to 999)."
+        },
+        "inorganicChem": {
+          "type": "integer",
+          "description": "Inorganic Chemistry backlog count (0 to 999)."
+        },
+        "maths": {
+          "type": "integer",
+          "description": "Maths backlog count (0 to 999)."
+        },
+        "total": {
+          "type": "integer",
+          "description": "Total backlog count across all subjects (0 to 4995)."
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional short note about the day's backlog progress.",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the backlog log was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the backlog log was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "date",
+        "physics",
+        "physicalChem",
+        "organicChem",
+        "inorganicChem",
+        "maths",
+        "total",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Daily completed review/activity count keyed by YYYY-MM-DD for streak and intensity heatmaps.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning learner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "date": {
+          "type": "string",
+          "description": "Activity date in YYYY-MM-DD format matching document ID.",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$",
+          "maxLength": 10
+        },
+        "count": {
+          "type": "integer",
+          "description": "Number of completed reviews/actions on that date (0 to 1000)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the daily activity doc was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the daily activity doc was last updated."
+        }
+      },
+      "required": ["ownerId", "date", "count", "createdAt", "updatedAt"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Server/console-managed admin registry document granting read-only developer analytics access.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the admin user.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "description": "Admin role label.",
+          "enum": ["admin"],
+          "maxLength": 16
+        }
+      },
+      "required": ["uid", "role"]
+    },
+    "AccessControl": {
+      "title": "AccessControl",
+      "description": "Student join request, approval status, and block enforcement record keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Google account email address of the requesting student.",
+          "maxLength": 254
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the requesting student.",
+          "maxLength": 120
+        },
+        "examTarget": {
+          "type": "string",
+          "description": "Student's JEE exam target.",
+          "enum": ["JEE Main", "JEE Advanced", "Both"],
+          "maxLength": 24
+        },
+        "note": {
+          "type": "string",
+          "description": "Short join request introduction or message from the student.",
+          "maxLength": 500
+        },
+        "status": {
+          "type": "string",
+          "description": "Current access state controlled by the developer.",
+          "enum": ["pending", "approved", "rejected", "blocked"],
+          "maxLength": 16
+        },
+        "blockReason": {
+          "type": "string",
+          "description": "Optional reason provided by developer when rejecting or blocking.",
+          "maxLength": 300
+        },
+        "reviewedBy": {
+          "type": "string",
+          "description": "Admin email or UID that last reviewed this access record.",
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the request or status was last updated."
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "examTarget",
+        "note",
+        "status",
+        "blockReason",
+        "reviewedBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "DeveloperMessage": {
+      "title": "DeveloperMessage",
+      "description": "Student-submitted message, bug report, or feature/update suggestion sent to the developer.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the student who sent the message.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderEmail": {
+          "type": "string",
+          "format": "email",
+          "description": "Email of the student sender.",
+          "maxLength": 254
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the student sender.",
+          "maxLength": 120
+        },
+        "type": {
+          "type": "string",
+          "description": "Category of feedback sent to the developer.",
+          "enum": ["message", "bug", "suggestion"],
+          "maxLength": 16
+        },
+        "title": {
+          "type": "string",
+          "description": "Short subject line for the message, bug report, or update suggestion.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "body": {
+          "type": "string",
+          "description": "Detailed message, bug reproduction notes, or suggestion.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "description": "Developer triage status.",
+          "enum": ["OPEN", "REVIEWED", "RESOLVED"],
+          "maxLength": 16
+        },
+        "adminReply": {
+          "type": "string",
+          "description": "Optional reply from the developer visible to the submitting student.",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the message was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "senderEmail",
+        "senderName",
+        "type",
+        "title",
+        "body",
+        "status",
+        "adminReply",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{adminId}": {
+      "schema": { "$ref": "#/entities/Admin" },
+      "description": "Console-managed developer/admin allowlist (client writes strictly denied)."
+    },
+    "/accessControl/{userId}": {
+      "schema": { "$ref": "#/entities/AccessControl" },
+      "description": "Student access request and developer approval/block state (students may create pending requests only; developer approves, rejects, or blocks)."
+    },
+    "/developerMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/DeveloperMessage" },
+      "description": "Messages, bug reports, and update suggestions from approved students to the developer."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile containing private email, streak state, summary performance metrics, and synced study preferences (approved owner read/write, verified admin read-only)."
+    },
+    "/users/{userId}/concepts/{conceptId}": {
+      "schema": { "$ref": "#/entities/Concept" },
+      "description": "Private subcollection of 1-3-7-21 recall concepts belonging to the user."
+    },
+    "/users/{userId}/mistakes/{mistakeId}": {
+      "schema": { "$ref": "#/entities/Mistake" },
+      "description": "Private subcollection of Trap Diary mistake logs belonging to the user."
+    },
+    "/users/{userId}/backlogLogs/{dateKey}": {
+      "schema": { "$ref": "#/entities/BacklogLog" },
+      "description": "Private subcollection of daily subject backlog check-ins keyed by YYYY-MM-DD."
+    },
+    "/users/{userId}/activityLogs/{dateKey}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Private subcollection of daily review counts keyed by YYYY-MM-DD."
+    }
+  }
+}
