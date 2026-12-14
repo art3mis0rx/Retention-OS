@@ -352,7 +352,7 @@ export function SettingsView({
                 </span>
               </div>
               <div
-                className="flex flex-wrap items-center gap-1 p-1 ui-segmented"
+                className="flex flex-wrap items-center gap-1.5 p-1.5 ui-segmented ui-segmented-box"
                 role="radiogroup"
                 aria-label="Academic stream"
               >
@@ -386,7 +386,7 @@ export function SettingsView({
                 Target exam · {activeStreamConfig.shortLabel} &amp; Boards
               </label>
               <div
-                className="flex flex-wrap items-center gap-1 p-1 ui-segmented"
+                className="flex flex-wrap items-center gap-1.5 p-1.5 ui-segmented ui-segmented-box"
                 role="radiogroup"
                 aria-label="Target exam"
               >

@@ -156,7 +156,7 @@ function sanitizeTheme(val: unknown): ThemeMode {
 }
 
 function sanitizeUiStyle(val: unknown): UiStyle {
-  return val === 'material-you' ? 'material-you' : 'liquid-glass';
+  return val === 'liquid-glass' ? 'liquid-glass' : 'material-you';
 }
 
 export function sanitizeDocId(raw: string): string {

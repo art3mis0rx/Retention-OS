@@ -1,11 +1,11 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-ui="material-you">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>JEE Recall OS</title>
     <meta name="description" content="Active-recall spaced repetition, 1-3-7-21 scheduler, Trap Diary, and JEE mixed quiz coach." />
-    <meta name="theme-color" content="#e8eeff" />
+    <meta name="theme-color" content="#FFF8F5" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />
@@ -27,8 +27,13 @@
         var raw = localStorage.getItem('jeeos2');
         if (raw) {
           var parsed = JSON.parse(raw);
-          if (parsed && parsed.prefs && parsed.prefs.theme === 'dark') {
-            document.documentElement.classList.add('dark');
+          if (parsed && parsed.prefs) {
+            if (parsed.prefs.theme === 'dark') {
+              document.documentElement.classList.add('dark');
+            }
+            if (parsed.prefs.uiStyle === 'liquid-glass') {
+              document.documentElement.setAttribute('data-ui', 'liquid-glass');
+            }
           }
         }
       } catch (e) {}

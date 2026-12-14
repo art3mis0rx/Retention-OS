@@ -13,6 +13,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import type { AccessControlRecord, ExamTarget, StreamId } from '../types';
+import type { GoogleAuthErrorInfo } from '../utils/googleCalendar';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { submitAccessRequest } from '../utils/firestoreSync';
 import {
@@ -30,6 +31,7 @@ interface AuthAccessGateProps {
   accessLoading: boolean;
   accessRecord: AccessControlRecord | null;
   isSigningIn: boolean;
+  authError: GoogleAuthErrorInfo | null;
   isDark: boolean;
   isMaterialYou: boolean;
   onToggleTheme: () => void;
@@ -44,6 +46,7 @@ export function AuthAccessGate({
   accessLoading,
   accessRecord,
   isSigningIn,
+  authError,
   isDark,
   isMaterialYou,
   onToggleTheme,
@@ -157,6 +160,26 @@ export function AuthAccessGate({
                 className="w-full"
               />
             </div>
+
+            {authError && (
+              <div
+                role="alert"
+                className="rounded-xl bg-rose-500/10 border border-rose-500/25 p-3.5 flex items-start gap-2.5 text-xs text-rose-800 dark:text-rose-200"
+              >
+                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                <div className="space-y-1 min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="font-bold">{authError.title}</span>
+                    {authError.code && (
+                      <code className="rounded bg-rose-500/15 px-1.5 py-0.5 font-mono text-[10px]">
+                        {authError.code}
+                      </code>
+                    )}
+                  </div>
+                  <p className="leading-relaxed opacity-90 break-words">{authError.detail}</p>
+                </div>
+              </div>
+            )}
           </div>
         ) : accessRecord?.status === 'blocked' ? (
           /* Blocked Screen */
@@ -280,7 +303,7 @@ export function AuthAccessGate({
               >
                 Your stream
               </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 p-1 ui-segmented" role="radiogroup" aria-label="Academic stream">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 p-1.5 ui-segmented ui-segmented-box" role="radiogroup" aria-label="Academic stream">
                 {ALL_STREAMS.map((id) => {
                   const cfg = getStreamConfig(id);
                   const active = stream === id;
@@ -309,7 +332,7 @@ export function AuthAccessGate({
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
                 Target exam <span className="font-normal text-slate-500">({streamConfig.shortLabel} &amp; Boards)</span>
               </label>
-              <div className="flex flex-wrap gap-1.5 p-1 ui-segmented" role="radiogroup" aria-label="Target exam">
+              <div className="flex flex-wrap gap-1.5 p-1.5 ui-segmented ui-segmented-box" role="radiogroup" aria-label="Target exam">
                 {streamExams.map((target) => {
                   const active = examTarget === target;
                   return (

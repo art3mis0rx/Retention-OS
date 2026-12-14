@@ -48,24 +48,24 @@
   --glass-border: rgba(255, 255, 255, 0.28);
   --grid-opacity: 1;
 
-  /* Material You (Material Design 3) Dynamic Tonal Tokens */
+  /* Material You (Material Design 3) Dynamic Tonal Tokens — Warm Clay default */
   --m3-radius: 28px;
-  --m3-surface: #FBF8FF;
-  --m3-surface-low: #F4F0FA;
-  --m3-surface-container: #EEEAF6;
-  --m3-surface-high: #E7E2F0;
-  --m3-surface-highest: #E0DAE9;
-  --m3-surface-inset: #F7F4FC;
-  --m3-outline-variant: #C7C4D6;
-  --m3-outline-subtle: rgba(70, 83, 184, 0.14);
-  --m3-primary: #4653B8;
+  --m3-surface: #FFF8F5;
+  --m3-surface-low: #FDF1EB;
+  --m3-surface-container: #F7E9E2;
+  --m3-surface-high: #F0DFD7;
+  --m3-surface-highest: #E8D5CC;
+  --m3-surface-inset: #FAF3EF;
+  --m3-outline-variant: #D7C2B9;
+  --m3-outline-subtle: rgba(156, 66, 40, 0.14);
+  --m3-primary: #9C4228;
   --m3-on-primary: #FFFFFF;
-  --m3-primary-container: #DFE0FF;
-  --m3-on-primary-container: #0F1B6B;
-  --m3-secondary-container: #E1E0F9;
-  --m3-on-secondary-container: #1A1A2E;
-  --m3-on-surface: #1B1B23;
-  --m3-on-surface-variant: #46464F;
+  --m3-primary-container: #FFDBD0;
+  --m3-on-primary-container: #3A0A00;
+  --m3-secondary-container: #F5DDD4;
+  --m3-on-secondary-container: #2C160F;
+  --m3-on-surface: #221916;
+  --m3-on-surface-variant: #52433E;
   --m3-shadow-card: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px -4px rgba(15, 23, 42, 0.06);
   --m3-shadow-modal: 0 10px 30px -6px rgba(15, 23, 42, 0.18), 0 2px 6px rgba(15, 23, 42, 0.08);
 }
@@ -687,6 +687,13 @@ html[data-ui="material-you"] .ui-segmented {
   box-shadow: none;
 }
 
+/* Multi-row, wrapping, or grid option boxes stay crisply rounded instead of pill-clipping */
+html[data-ui="material-you"] .ui-segmented.flex-wrap,
+html[data-ui="material-you"] .ui-segmented.grid,
+html[data-ui="material-you"] .ui-segmented.ui-segmented-box {
+  border-radius: 14px;
+}
+
 .ui-segment {
   border-radius: 8px;
   font-weight: 600;
@@ -732,6 +739,12 @@ html[data-ui="material-you"] .ui-segmented {
 html[data-ui="material-you"] .ui-segment {
   border-radius: 9999px;
   color: var(--m3-on-surface-variant);
+}
+
+html[data-ui="material-you"] .ui-segmented.flex-wrap .ui-segment,
+html[data-ui="material-you"] .ui-segmented.grid .ui-segment,
+html[data-ui="material-you"] .ui-segmented.ui-segmented-box .ui-segment {
+  border-radius: 10px;
 }
 
 html[data-ui="material-you"] .ui-segment:hover:not([data-active="true"]) {
@@ -912,7 +925,7 @@ html[data-ui="material-you"] .ui-switch-track[data-checked="true"] .ui-switch-th
 }
 
 html[data-ui="material-you"] .ui-input {
-  border-radius: 16px;
+  border-radius: 12px;
   background: var(--m3-surface-inset);
   border: 1.5px solid var(--m3-outline-variant);
   box-shadow: none;

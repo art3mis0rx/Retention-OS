@@ -256,7 +256,7 @@ export interface MaterialYouPaletteDefinition {
 }
 
 export const DEFAULT_MATERIAL_YOU_CONFIG: MaterialYouConfig = {
-  seed: 'indigo',
+  seed: 'terracotta',
   cornerRadius: 28,
   tonalElevation: 60,
 };
@@ -484,7 +484,9 @@ const MATERIAL_SEED_IDS: MaterialSeedId[] = [
 
 export function getMaterialYouPalette(seed: MaterialSeedId): MaterialYouPaletteDefinition {
   return (
-    MATERIAL_YOU_PALETTES.find((p) => p.id === seed) ?? MATERIAL_YOU_PALETTES[0]
+    MATERIAL_YOU_PALETTES.find((p) => p.id === seed) ??
+    MATERIAL_YOU_PALETTES.find((p) => p.id === DEFAULT_MATERIAL_YOU_CONFIG.seed) ??
+    MATERIAL_YOU_PALETTES[0]
   );
 }
 
@@ -514,7 +516,7 @@ export const DEFAULT_PREFS: UserPreferences = {
   examTarget: 'Both',
   examDate: '',
   theme: 'light',
-  uiStyle: 'liquid-glass',
+  uiStyle: 'material-you',
   glass: { ...DEFAULT_GLASS_CONFIG },
   materialYou: { ...DEFAULT_MATERIAL_YOU_CONFIG },
 };
@@ -563,7 +565,7 @@ export function normalizePrefs(raw: unknown): UserPreferences {
       : '';
   const theme: ThemeMode = obj.theme === 'dark' ? 'dark' : 'light';
   const uiStyle: UiStyle =
-    obj.uiStyle === 'material-you' ? 'material-you' : 'liquid-glass';
+    obj.uiStyle === 'liquid-glass' ? 'liquid-glass' : 'material-you';
   const glass = normalizeGlassConfig(obj.glass);
   const materialYou = normalizeMaterialYouConfig(obj.materialYou);
 

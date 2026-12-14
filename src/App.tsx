@@ -88,9 +88,11 @@ import { DeveloperView } from './components/DeveloperView';
 import {
   clearAccessToken,
   connectGoogleCalendar,
+  describeGoogleAuthError,
   googleSignIn,
   initAuth,
   logout as googleLogout,
+  type GoogleAuthErrorInfo,
 } from './utils/googleCalendar';
 import {
   clearAndReplaceCloudState,
@@ -145,6 +147,7 @@ export default function App() {
   const [googleUser, setGoogleUser] = useState<User | null>(null);
   const [needsGoogleAuth, setNeedsGoogleAuth] = useState(true);
   const [isGoogleSigningIn, setIsGoogleSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<GoogleAuthErrorInfo | null>(null);
   const [accessLoading, setAccessLoading] = useState(true);
   const [accessRecord, setAccessRecord] = useState<AccessControlRecord | null>(null);
   const [cloudHydratedUid, setCloudHydratedUid] = useState<string | null>(null);
@@ -407,25 +410,23 @@ export default function App() {
 
   const handleGoogleSignIn = useCallback(async () => {
     setIsGoogleSigningIn(true);
+    setAuthError(null);
     try {
       const result = await googleSignIn();
       if (result) {
         cloudPausedRef.current = false;
+        setAuthReady(true);
         setGoogleUser(result.user);
+        setAuthError(null);
         showToast(
           `Signed in as ${result.user.email || result.user.displayName || 'Google account'}`,
         );
       }
     } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: string }).code)
-          : '';
-      if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
-        showToast('Google sign-in cancelled');
-      } else {
-        showToast('Could not sign in with Google. Please try again.');
-      }
+      const info = describeGoogleAuthError(err);
+      console.error('Google sign-in failed:', info.code, err);
+      setAuthError(info);
+      showToast(info.title);
     } finally {
       setIsGoogleSigningIn(false);
     }
@@ -462,6 +463,7 @@ export default function App() {
     setCloudHydratedUid(null);
     cloudPausedRef.current = false;
     setGoogleUser(null);
+    setAuthError(null);
     setNeedsGoogleAuth(true);
     showToast('Signed out of Google account');
   }, [showToast]);
@@ -1241,6 +1243,7 @@ export default function App() {
           accessLoading={accessLoading}
           accessRecord={accessRecord}
           isSigningIn={isGoogleSigningIn}
+          authError={authError}
           isDark={isDark}
           isMaterialYou={isMaterialYou}
           onToggleTheme={toggleTheme}
@@ -1899,7 +1902,7 @@ export default function App() {
         <div
           role="status"
           aria-live="polite"
-          className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] liquid-glass-strong rounded-full! px-5 py-2.5 text-xs sm:text-sm font-bold text-slate-900 dark:text-white whitespace-nowrap"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] liquid-glass-strong rounded-full! px-5 py-2.5 text-center text-xs sm:text-sm font-bold text-slate-900 dark:text-white"
         >
           {toastMsg}
         </div>

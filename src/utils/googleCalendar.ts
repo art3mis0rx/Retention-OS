@@ -38,14 +38,97 @@ export const initAuth = (
 export const googleSignIn = async (): Promise<{
   user: User;
 } | null> => {
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, basicProvider);
-    return { user: result.user };
-  } finally {
-    isSigningIn = false;
-  }
+  const result = await signInWithPopup(auth, basicProvider);
+  return { user: result.user };
 };
+
+export interface GoogleAuthErrorInfo {
+  code: string;
+  title: string;
+  detail: string;
+  isCancelled: boolean;
+}
+
+export function describeGoogleAuthError(err: unknown): GoogleAuthErrorInfo {
+  const code =
+    typeof err === 'object' && err !== null && 'code' in err
+      ? String((err as { code?: unknown }).code || '')
+      : '';
+  const rawMessage =
+    err instanceof Error ? err.message : typeof err === 'string' ? err : '';
+  const host =
+    typeof window !== 'undefined' && window.location?.hostname
+      ? window.location.hostname
+      : 'this domain';
+
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return {
+      code,
+      title: 'Sign-in popup closed',
+      detail:
+        'If Google showed "Access blocked (Error 403)" inside the popup, the developer needs to publish the Google OAuth consent screen or add your email under Test Users.',
+      isCancelled: true,
+    };
+  }
+
+  if (code === 'auth/unauthorized-domain') {
+    return {
+      code,
+      title: 'Domain not authorized for Google Sign-In',
+      detail: `Add "${host}" under Firebase Console → Authentication → Settings → Authorized domains, then retry.`,
+      isCancelled: false,
+    };
+  }
+
+  if (code === 'auth/popup-blocked') {
+    return {
+      code,
+      title: 'Sign-in popup was blocked',
+      detail:
+        'Your browser blocked the Google sign-in window. Allow popups for this site or open the app in Chrome/Safari directly, then tap Sign in again.',
+      isCancelled: false,
+    };
+  }
+
+  if (code === 'auth/operation-not-allowed') {
+    return {
+      code,
+      title: 'Google Sign-In is not enabled',
+      detail:
+        'Enable the Google provider in Firebase Console → Authentication → Sign-in method.',
+      isCancelled: false,
+    };
+  }
+
+  if (code === 'auth/network-request-failed') {
+    return {
+      code,
+      title: 'Network error during sign-in',
+      detail:
+        'Could not reach Google authentication servers. Check your connection or disable strict tracking/ad blockers for this site.',
+      isCancelled: false,
+    };
+  }
+
+  if (code === 'auth/web-storage-unsupported') {
+    return {
+      code,
+      title: 'Browser cookies or storage blocked',
+      detail:
+        'Enable cookies/site data or open the app in a standard browser tab instead of an embedded or restricted view.',
+      isCancelled: false,
+    };
+  }
+
+  return {
+    code: code || 'auth/unknown',
+    title: 'Could not complete Google Sign-In',
+    detail:
+      rawMessage ||
+      'An unexpected authentication error occurred. Try opening the app in a new tab and signing in again.',
+    isCancelled: false,
+  };
+}
 
 export const connectGoogleCalendar = async (): Promise<{
   user: User;
