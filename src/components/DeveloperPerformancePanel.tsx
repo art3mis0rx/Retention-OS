@@ -17,7 +17,13 @@ import {
   type DeveloperUserDetail,
   type DeveloperUserSummary,
 } from '../utils/firestoreSync';
-import { SUBJECTS, addDays, daysDiff, todayISO } from '../utils/scheduler';
+import { addDays, daysDiff, todayISO } from '../utils/scheduler';
+import {
+  SUBJECT_SHORT_LABELS,
+  formatExamLabel,
+  getEffectiveSubjects,
+  getStreamConfig,
+} from '../utils/streams';
 
 interface DeveloperPerformancePanelProps {
   currentUid: string;
@@ -153,10 +159,13 @@ export function DeveloperPerformancePanel({
     const q = searchQuery.trim().toLowerCase();
     const list = learners.filter((u) => {
       if (q) {
+        const streamLabel = getStreamConfig(u.stream).label.toLowerCase();
         const match =
           u.displayName.toLowerCase().includes(q) ||
           u.email.toLowerCase().includes(q) ||
-          u.examTarget.toLowerCase().includes(q);
+          u.examTarget.toLowerCase().includes(q) ||
+          formatExamLabel(u.examTarget).toLowerCase().includes(q) ||
+          streamLabel.includes(q);
         if (!match) return false;
       }
       if (filterBy === 'active7d') {
@@ -213,7 +222,7 @@ export function DeveloperPerformancePanel({
               Developer Options · Learner Performance
             </h2>
             <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-              Admin-only read view across all signed-in JEE Recall OS learners. Click any learner to inspect subject mastery, 14-day consistency, traps, and backlog.
+              Admin-only read view across all signed-in Recall OS learners. Click any learner to inspect subject mastery, 14-day consistency, traps, and backlog.
             </p>
           </div>
         </div>
@@ -312,7 +321,7 @@ export function DeveloperPerformancePanel({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search learners by name, email, or target..."
+            placeholder="Search learners by name, email, stream, or exam..."
             className="w-full min-h-[42px] pl-10 pr-3.5 py-2 text-xs font-medium ui-input"
           />
         </div>
@@ -411,7 +420,9 @@ export function DeveloperPerformancePanel({
                           )}
                         </div>
                         <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
-                          {learner.email || learner.uid} · {learner.examTarget}
+                          {learner.email || learner.uid} ·{' '}
+                          {getStreamConfig(learner.stream).shortLabel} ·{' '}
+                          {formatExamLabel(learner.examTarget)}
                         </p>
                       </div>
                     </div>
@@ -485,7 +496,10 @@ export function DeveloperPerformancePanel({
                             Subject mastery ({detail.concepts.length})
                           </h3>
                           <div className="space-y-2">
-                            {SUBJECTS.map((sub) => {
+                            {getEffectiveSubjects(
+                              learner.stream,
+                              detail.concepts.map((c) => c.sub),
+                            ).map((sub) => {
                               const subConcepts = detail.concepts.filter((c) => c.sub === sub);
                               const mastered = subConcepts.filter((c) => c.k >= 4).length;
                               const pct =
@@ -570,15 +584,21 @@ export function DeveloperPerformancePanel({
                                 Latest backlog ({detail.backlog[detail.backlog.length - 1].date}):
                               </p>
                               <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-700 dark:text-slate-200 tabular-nums">
-                                {SUBJECTS.map((sub) => {
+                                {(() => {
                                   const latest = detail.backlog[detail.backlog.length - 1];
-                                  const val = latest.bySub[sub] || 0;
-                                  return (
-                                    <span key={sub}>
-                                      {sub.split(' ')[0]}: <strong>{val}</strong>
-                                    </span>
+                                  const blSubs = getEffectiveSubjects(
+                                    learner.stream,
+                                    Object.keys(latest.bySub || {}),
                                   );
-                                })}
+                                  return blSubs.map((sub) => {
+                                    const val = latest.bySub[sub] || 0;
+                                    return (
+                                      <span key={sub}>
+                                        {SUBJECT_SHORT_LABELS[sub] || sub}: <strong>{val}</strong>
+                                      </span>
+                                    );
+                                  });
+                                })()}
                               </div>
                             </div>
                           )}

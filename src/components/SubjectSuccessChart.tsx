@@ -10,11 +10,13 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { Concept, Subject } from '../types';
-import { SUBJECTS, conceptRetention, todayISO } from '../utils/scheduler';
+import type { Concept, StreamId, Subject } from '../types';
+import { conceptRetention, todayISO } from '../utils/scheduler';
+import { getEffectiveSubjects, getSubjectsForStream } from '../utils/streams';
 
 interface SubjectSuccessChartProps {
   concepts: Concept[];
+  stream: StreamId;
   isDark?: boolean;
   onOpenCapture?: () => void;
 }
@@ -58,6 +60,7 @@ function getStatusMeta(
 
 export function SubjectSuccessChart({
   concepts,
+  stream,
   isDark = false,
   onOpenCapture,
 }: SubjectSuccessChartProps) {
@@ -65,7 +68,11 @@ export function SubjectSuccessChart({
   const today = todayISO();
 
   const { rows, overallRate, totalMastered, attentionSubject } = useMemo(() => {
-    const stats: SubjectStat[] = SUBJECTS.map((subject) => {
+    const activeSubjectList = getEffectiveSubjects(
+      stream,
+      concepts.map((c) => c.sub),
+    );
+    const stats: SubjectStat[] = activeSubjectList.map((subject) => {
       const items = concepts.filter((c) => c.sub === subject);
       const count = items.length;
       const mastered = items.filter((c) => c.k >= 4).length;
@@ -130,9 +137,10 @@ export function SubjectSuccessChart({
       totalMastered: totalM,
       attentionSubject: weakest && weakest.rate < 70 ? weakest : null,
     };
-  }, [concepts, mode, today, isDark]);
+  }, [concepts, stream, mode, today, isDark]);
 
   if (concepts.length === 0) {
+    const sampleSubjectNames = getSubjectsForStream(stream).slice(0, 3).join(', ');
     return (
       <section className="liquid-glass p-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -141,7 +149,7 @@ export function SubjectSuccessChart({
               1-3-7-21 success by subject
             </h3>
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-              Capture concepts across Physics, Chemistry, and Maths to see which subjects need more attention.
+              Capture concepts across {sampleSubjectNames} to see which subjects need more attention.
             </p>
           </div>
           {onOpenCapture && (
@@ -215,7 +223,10 @@ export function SubjectSuccessChart({
         </div>
       </div>
 
-      <div className="h-56 w-full min-w-0">
+      <div
+        className="w-full min-w-0"
+        style={{ height: `${Math.max(224, rows.length * 42)}px` }}
+      >
         <ResponsiveContainer width="100%" height="100%">
           <BarChart
             data={rows}
@@ -240,7 +251,7 @@ export function SubjectSuccessChart({
             <YAxis
               type="category"
               dataKey="subject"
-              width={104}
+              width={118}
               tick={{ fill: isDark ? '#f1f5f9' : '#0f172a', fontSize: 12, fontWeight: 700 }}
               axisLine={false}
               tickLine={false}

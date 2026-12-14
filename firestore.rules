@@ -26,13 +26,40 @@ service cloud.firestore {
       return val is string && val.size() == 5 && val.matches('^[0-2][0-9]:[0-5][0-9]$');
     }
 
+    function isValidStream(val) {
+      return val is string && val.size() <= 24 && val in [
+        'science-pcm',
+        'science-pcb',
+        'science-pcmb',
+        'commerce',
+        'humanities',
+        'general'
+      ];
+    }
+
     function isValidSubject(val) {
       return val is string && val.size() <= 32 && val in [
         'Physics',
         'Physical Chem',
         'Organic Chem',
         'Inorganic Chem',
-        'Maths'
+        'Chemistry',
+        'Maths',
+        'Biology',
+        'Accountancy',
+        'Economics',
+        'Business Studies',
+        'Commercial Law',
+        'Applied Maths',
+        'History',
+        'Political Science',
+        'Geography',
+        'English',
+        'Quantitative Aptitude',
+        'Logical Reasoning',
+        'Verbal & English',
+        'General Awareness',
+        'Core Domain'
       ];
     }
 
@@ -46,7 +73,10 @@ service cloud.firestore {
         'Sign / unit trap',
         'Calculation slip',
         'Misread question',
-        'No derivation clarity'
+        'No derivation clarity',
+        'Rule / section forgotten',
+        'Format / journal trap',
+        'Concept / date mix-up'
       ];
     }
 
@@ -55,7 +85,30 @@ service cloud.firestore {
     }
 
     function isValidExamTarget(val) {
-      return val is string && val.size() <= 24 && val in ['JEE Main', 'JEE Advanced', 'Both'];
+      return val is string && val.size() <= 32 && val in [
+        'JEE Main',
+        'JEE Advanced',
+        'Both',
+        'BITSAT / Engineering',
+        'NEET UG',
+        'IAT / IISER',
+        'CA Foundation',
+        'CA Intermediate',
+        'CS / CMA',
+        'IPM / BBA',
+        'CLAT / Law',
+        'CUET (Science)',
+        'CUET (Biology)',
+        'CUET (Commerce)',
+        'CUET (Humanities)',
+        'UPSC / Civil Services',
+        'NDA / Defence',
+        'SSC / Banking',
+        'CAT / MBA',
+        'Class 11 Finals',
+        'Class 12 Boards',
+        'Other Exam'
+      ];
     }
 
     function isValidTheme(val) {
@@ -76,6 +129,59 @@ service cloud.firestore {
 
     function isValidMessageStatus(val) {
       return val is string && val.size() <= 16 && val in ['OPEN', 'REVIEWED', 'RESOLVED'];
+    }
+
+    function isValidOptBacklogCount(m, key) {
+      return !(key in m) || (m[key] is int && m[key] >= 0 && m[key] <= 999);
+    }
+
+    function isValidBacklogBySubMap(m) {
+      return m is map
+        && m.keys().size() <= 21
+        && m.keys().hasOnly([
+          'Physics',
+          'Physical Chem',
+          'Organic Chem',
+          'Inorganic Chem',
+          'Chemistry',
+          'Maths',
+          'Biology',
+          'Accountancy',
+          'Economics',
+          'Business Studies',
+          'Commercial Law',
+          'Applied Maths',
+          'History',
+          'Political Science',
+          'Geography',
+          'English',
+          'Quantitative Aptitude',
+          'Logical Reasoning',
+          'Verbal & English',
+          'General Awareness',
+          'Core Domain'
+        ])
+        && isValidOptBacklogCount(m, 'Physics')
+        && isValidOptBacklogCount(m, 'Physical Chem')
+        && isValidOptBacklogCount(m, 'Organic Chem')
+        && isValidOptBacklogCount(m, 'Inorganic Chem')
+        && isValidOptBacklogCount(m, 'Chemistry')
+        && isValidOptBacklogCount(m, 'Maths')
+        && isValidOptBacklogCount(m, 'Biology')
+        && isValidOptBacklogCount(m, 'Accountancy')
+        && isValidOptBacklogCount(m, 'Economics')
+        && isValidOptBacklogCount(m, 'Business Studies')
+        && isValidOptBacklogCount(m, 'Commercial Law')
+        && isValidOptBacklogCount(m, 'Applied Maths')
+        && isValidOptBacklogCount(m, 'History')
+        && isValidOptBacklogCount(m, 'Political Science')
+        && isValidOptBacklogCount(m, 'Geography')
+        && isValidOptBacklogCount(m, 'English')
+        && isValidOptBacklogCount(m, 'Quantitative Aptitude')
+        && isValidOptBacklogCount(m, 'Logical Reasoning')
+        && isValidOptBacklogCount(m, 'Verbal & English')
+        && isValidOptBacklogCount(m, 'General Awareness')
+        && isValidOptBacklogCount(m, 'Core Domain');
     }
 
     function incoming() {
@@ -142,7 +248,9 @@ service cloud.firestore {
         'uid',
         'email',
         'displayName',
+        'stream',
         'examTarget',
+        'overrideVersion',
         'note',
         'status',
         'blockReason',
@@ -154,7 +262,9 @@ service cloud.firestore {
       && data.uid == userId
       && data.email is string && data.email.size() <= 254
       && data.displayName is string && data.displayName.size() <= 120
+      && (!('stream' in data) || isValidStream(data.stream))
       && isValidExamTarget(data.examTarget)
+      && (!('overrideVersion' in data) || (data.overrideVersion is int && data.overrideVersion >= 0 && data.overrideVersion <= 10000))
       && data.note is string && data.note.size() <= 500
       && isValidAccessStatus(data.status)
       && data.blockReason is string && data.blockReason.size() <= 300
@@ -227,6 +337,7 @@ service cloud.firestore {
         'uid',
         'email',
         'displayName',
+        'stream',
         'reminderTime',
         'streak',
         'lastActiveDate',
@@ -255,9 +366,9 @@ service cloud.firestore {
       ])
       && isValidId(data.uid)
       && data.uid == userId
-      && data.uid == request.auth.uid
       && data.email is string && data.email.size() <= 254
       && data.displayName is string && data.displayName.size() <= 120
+      && (!('stream' in data) || isValidStream(data.stream))
       && isValidTimeHHMM(data.reminderTime)
       && data.streak is int && data.streak >= 0 && data.streak <= 10000
       && isOptionalDate(data.lastActiveDate)
@@ -278,7 +389,7 @@ service cloud.firestore {
       && (!('conceptsDue' in data) || (data.conceptsDue is int && data.conceptsDue >= 0 && data.conceptsDue <= 5000))
       && (!('trapsTotal' in data) || (data.trapsTotal is int && data.trapsTotal >= 0 && data.trapsTotal <= 5000))
       && (!('trapsActive' in data) || (data.trapsActive is int && data.trapsActive >= 0 && data.trapsActive <= 5000))
-      && (!('backlogTotal' in data) || (data.backlogTotal is int && data.backlogTotal >= 0 && data.backlogTotal <= 4995))
+      && (!('backlogTotal' in data) || (data.backlogTotal is int && data.backlogTotal >= 0 && data.backlogTotal <= 9990))
       && (!('totalReviews' in data) || (data.totalReviews is int && data.totalReviews >= 0 && data.totalReviews <= 100000))
       && (!('activeDays' in data) || (data.activeDays is int && data.activeDays >= 0 && data.activeDays <= 10000))
       && data.createdAt is timestamp
@@ -376,11 +487,6 @@ service cloud.firestore {
       return data.keys().hasAll([
         'ownerId',
         'date',
-        'physics',
-        'physicalChem',
-        'organicChem',
-        'inorganicChem',
-        'maths',
         'total',
         'note',
         'createdAt',
@@ -389,6 +495,7 @@ service cloud.firestore {
       && data.keys().hasOnly([
         'ownerId',
         'date',
+        'bySub',
         'physics',
         'physicalChem',
         'organicChem',
@@ -404,12 +511,13 @@ service cloud.firestore {
       && data.ownerId == request.auth.uid
       && isValidDateId(data.date)
       && data.date == dateKey
-      && data.physics is int && data.physics >= 0 && data.physics <= 999
-      && data.physicalChem is int && data.physicalChem >= 0 && data.physicalChem <= 999
-      && data.organicChem is int && data.organicChem >= 0 && data.organicChem <= 999
-      && data.inorganicChem is int && data.inorganicChem >= 0 && data.inorganicChem <= 999
-      && data.maths is int && data.maths >= 0 && data.maths <= 999
-      && data.total is int && data.total == (data.physics + data.physicalChem + data.organicChem + data.inorganicChem + data.maths)
+      && (!('bySub' in data) || isValidBacklogBySubMap(data.bySub))
+      && (!('physics' in data) || (data.physics is int && data.physics >= 0 && data.physics <= 999))
+      && (!('physicalChem' in data) || (data.physicalChem is int && data.physicalChem >= 0 && data.physicalChem <= 999))
+      && (!('organicChem' in data) || (data.organicChem is int && data.organicChem >= 0 && data.organicChem <= 999))
+      && (!('inorganicChem' in data) || (data.inorganicChem is int && data.inorganicChem >= 0 && data.inorganicChem <= 999))
+      && (!('maths' in data) || (data.maths is int && data.maths >= 0 && data.maths <= 999))
+      && data.total is int && data.total >= 0 && data.total <= 9990
       && data.note is string && data.note.size() <= 500
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
@@ -450,7 +558,7 @@ service cloud.firestore {
     }
 
     // =========================================================================
-    // Collection Rules: /accessControl/{userId} (Join Request, Approval & Block)
+    // Collection Rules: /accessControl/{userId} (Join Request, Stream/Exam, Approval & Block)
     // =========================================================================
     match /accessControl/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -462,16 +570,17 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          // Student self-registration: strictly pending only, cannot self-approve
+          // Student self-registration: strictly pending only, cannot self-approve or forge overrideVersion
           (
             isVerifiedOwner(userId)
             && incoming().uid == request.auth.uid
             && incoming().status == 'pending'
+            && (!('overrideVersion' in incoming()) || incoming().overrideVersion == 0)
             && incoming().blockReason == ''
             && incoming().reviewedBy == ''
           )
           ||
-          // Developer admin creating/seeding an approval or block record for a user
+          // Developer admin creating/seeding an approval, stream/exam assignment, or block record
           isAdmin()
         );
 
@@ -482,12 +591,24 @@ service cloud.firestore {
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
         && (
-          // Tier 1: Verified developer admin approving, rejecting, blocking, or unblocking
+          // Tier 1A: Verified developer admin approving, rejecting, blocking, or unblocking
           (
             isAdmin()
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'status',
               'blockReason',
+              'reviewedBy',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Tier 1B: Verified developer admin updating student's stream & exam settings
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'stream',
+              'examTarget',
+              'overrideVersion',
               'reviewedBy',
               'updatedAt'
             ])
@@ -502,6 +623,7 @@ service cloud.firestore {
             && incoming().reviewedBy == ''
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'displayName',
+              'stream',
               'examTarget',
               'note',
               'status',
@@ -567,85 +689,108 @@ service cloud.firestore {
       allow create: if isVerifiedOwner(userId)
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && isApprovedUser(userId);
 
-      allow update: if isVerifiedOwner(userId)
+      allow update: if isSignedIn()
         && isValidId(userId)
         && isValidUserProfile(incoming(), userId)
         && incoming().uid == existing().uid
         && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time
-        && isApprovedUser(userId)
         && (
-          // Action: Sync study progress, streak, summary metrics, and last-used metadata
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'streak',
-            'lastActiveDate',
-            'lastMistakeDate',
-            'lastBacklogDate',
-            'lastSub',
-            'lastCh',
-            'conceptsTotal',
-            'conceptsMastered',
-            'conceptsDue',
-            'trapsTotal',
-            'trapsActive',
-            'backlogTotal',
-            'totalReviews',
-            'activeDays',
-            'updatedAt'
-          ])
+          // Tier 1: Verified developer admin updating a student's stream & exam settings
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'stream',
+              'examTarget',
+              'defaultSubject',
+              'updatedAt'
+            ])
+          )
           ||
-          // Action: Update user preferences, reminder time, or account display info
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'email',
-            'displayName',
-            'reminderTime',
-            'dailyGoal',
-            'defaultSubject',
-            'backlogAutoPrompt',
-            'replaySound',
-            'examTarget',
-            'examDate',
-            'theme',
-            'uiStyle',
-            'updatedAt'
-          ])
-          ||
-          // Action: Combined state/backup restore by owner
-          incoming().diff(existing()).affectedKeys().hasOnly([
-            'email',
-            'displayName',
-            'reminderTime',
-            'streak',
-            'lastActiveDate',
-            'lastMistakeDate',
-            'lastBacklogDate',
-            'lastSub',
-            'lastCh',
-            'dailyGoal',
-            'defaultSubject',
-            'backlogAutoPrompt',
-            'replaySound',
-            'examTarget',
-            'examDate',
-            'theme',
-            'uiStyle',
-            'conceptsTotal',
-            'conceptsMastered',
-            'conceptsDue',
-            'trapsTotal',
-            'trapsActive',
-            'backlogTotal',
-            'totalReviews',
-            'activeDays',
-            'updatedAt'
-          ])
+          // Tier 2: Approved owner syncing progress, preferences, or restoring backup
+          (
+            isVerifiedOwner(userId)
+            && incoming().uid == request.auth.uid
+            && isApprovedUser(userId)
+            && (
+              // Action: Sync study progress, streak, summary metrics, and last-used metadata
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'streak',
+                'lastActiveDate',
+                'lastMistakeDate',
+                'lastBacklogDate',
+                'lastSub',
+                'lastCh',
+                'conceptsTotal',
+                'conceptsMastered',
+                'conceptsDue',
+                'trapsTotal',
+                'trapsActive',
+                'backlogTotal',
+                'totalReviews',
+                'activeDays',
+                'updatedAt'
+              ])
+              ||
+              // Action: Update user preferences, stream/exam, reminder time, or account display info
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'email',
+                'displayName',
+                'stream',
+                'reminderTime',
+                'dailyGoal',
+                'defaultSubject',
+                'backlogAutoPrompt',
+                'replaySound',
+                'examTarget',
+                'examDate',
+                'theme',
+                'uiStyle',
+                'updatedAt'
+              ])
+              ||
+              // Action: Combined state/backup restore by owner
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'email',
+                'displayName',
+                'stream',
+                'reminderTime',
+                'streak',
+                'lastActiveDate',
+                'lastMistakeDate',
+                'lastBacklogDate',
+                'lastSub',
+                'lastCh',
+                'dailyGoal',
+                'defaultSubject',
+                'backlogAutoPrompt',
+                'replaySound',
+                'examTarget',
+                'examDate',
+                'theme',
+                'uiStyle',
+                'conceptsTotal',
+                'conceptsMastered',
+                'conceptsDue',
+                'trapsTotal',
+                'trapsActive',
+                'backlogTotal',
+                'totalReviews',
+                'activeDays',
+                'updatedAt'
+              ])
+            )
+          )
         );
 
-      allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isApprovedUser(userId);
+      allow delete: if isValidId(userId) && (
+        isAdmin() || (isVerifiedOwner(userId) && isApprovedUser(userId))
+      );
 
       // Subcollection: 1-3-7-21 Concepts
       match /concepts/{conceptId} {
@@ -682,7 +827,9 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['sub', 'ch', 't', 'f', 'h', 'updatedAt'])
           );
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(conceptId) && isApprovedUser(userId);
+        allow delete: if isValidId(userId) && isValidId(conceptId) && (
+          isAdmin() || (isVerifiedOwner(userId) && isApprovedUser(userId))
+        );
       }
 
       // Subcollection: Trap Diary Mistakes
@@ -720,10 +867,12 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['sub', 'ch', 'cn', 'cat', 'what', 'rule', 'sev', 'updatedAt'])
           );
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(mistakeId) && isApprovedUser(userId);
+        allow delete: if isValidId(userId) && isValidId(mistakeId) && (
+          isAdmin() || (isVerifiedOwner(userId) && isApprovedUser(userId))
+        );
       }
 
-      // Subcollection: Daily Backlog Logs
+      // Subcollection: Daily Multi-Stream Backlog Logs
       match /backlogLogs/{dateKey} {
         allow get: if isSignedIn() && isValidId(userId) && isValidDateId(dateKey) && (
           isAdmin() || (isOwner(userId) && isApprovedUser(userId))
@@ -752,6 +901,7 @@ service cloud.firestore {
           && incoming().updatedAt == request.time
           && isApprovedUser(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
+            'bySub',
             'physics',
             'physicalChem',
             'organicChem',
@@ -762,7 +912,9 @@ service cloud.firestore {
             'updatedAt'
           ]);
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidDateId(dateKey) && isApprovedUser(userId);
+        allow delete: if isValidId(userId) && isValidDateId(dateKey) && (
+          isAdmin() || (isVerifiedOwner(userId) && isApprovedUser(userId))
+        );
       }
 
       // Subcollection: Daily Review Activity Logs
@@ -795,7 +947,9 @@ service cloud.firestore {
           && isApprovedUser(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAt']);
 
-        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidDateId(dateKey) && isApprovedUser(userId);
+        allow delete: if isValidId(userId) && isValidDateId(dateKey) && (
+          isAdmin() || (isVerifiedOwner(userId) && isApprovedUser(userId))
+        );
       }
     }
   }

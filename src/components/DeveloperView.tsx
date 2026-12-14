@@ -6,9 +6,13 @@ import {
   Check,
   CheckCircle2,
   Clock,
+  Database,
+  GraduationCap,
+  HardDrive,
   Inbox,
   Lightbulb,
   MessageSquare,
+  Pencil,
   RefreshCw,
   Search,
   Send,
@@ -25,17 +29,35 @@ import type {
   DeveloperMessageRecord,
   DeveloperMessageStatus,
   DeveloperMessageType,
+  ExamTarget,
+  StreamId,
 } from '../types';
 import {
+  deleteAllUserDataByDeveloper,
   deleteDeveloperMessageInCloud,
+  deleteUserMessagesByDeveloper,
+  deleteUserStudyDataByDeveloper,
   fetchAllAccessControlsForDeveloper,
   fetchAllDeveloperMessagesForDeveloper,
   fetchMyDeveloperMessages,
+  formatBytesCompact,
+  formatMegabytes,
   isDeveloperAccount,
+  scanFirestoreStorageForDeveloper,
   setUserAccessStatusByDeveloper,
   submitDeveloperMessage,
   updateDeveloperMessageByAdmin,
+  updateStudentStreamExamByDeveloper,
+  type FirestoreStorageSummary,
+  type UserStorageReport,
 } from '../utils/firestoreSync';
+import {
+  ALL_STREAMS,
+  coerceExamForStream,
+  formatExamLabel,
+  getExamsForStream,
+  getStreamConfig,
+} from '../utils/streams';
 import { DeveloperPerformancePanel } from './DeveloperPerformancePanel';
 
 interface DeveloperViewProps {
@@ -43,10 +65,11 @@ interface DeveloperViewProps {
   onToast: (msg: string) => void;
 }
 
-type AdminTab = 'access' | 'inbox' | 'performance';
+type AdminTab = 'access' | 'inbox' | 'performance' | 'storage';
 type AccessFilter = 'pending' | 'approved' | 'blocked' | 'rejected' | 'all';
 type InboxTypeFilter = 'all' | DeveloperMessageType;
 type InboxStatusFilter = 'all' | DeveloperMessageStatus;
+type DeleteActionMode = 'study' | 'messages' | 'all';
 
 const MESSAGE_TYPE_META: Record<
   DeveloperMessageType,
@@ -61,7 +84,7 @@ const MESSAGE_TYPE_META: Record<
   message: {
     label: 'Message developer',
     shortLabel: 'Message',
-    placeholderTitle: 'e.g. Question about 1-3-7-21 schedule',
+    placeholderTitle: 'e.g. Question about 1-3-7-21 schedule or stream change',
     placeholderBody: 'Write your message to the developer...',
     icon: MessageSquare,
   },
@@ -75,7 +98,7 @@ const MESSAGE_TYPE_META: Record<
   suggestion: {
     label: 'Suggest an update',
     shortLabel: 'Update Idea',
-    placeholderTitle: 'e.g. Add chapter-wise PYQ timer in Drill',
+    placeholderTitle: 'e.g. Add more chapters for Commerce or Boards',
     placeholderBody: 'Describe the feature or improvement you would like to see...',
     icon: Lightbulb,
   },
@@ -187,7 +210,7 @@ function StudentDeveloperSupportView({
           Developer
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-          Message the developer directly, report a bug, or suggest a new feature or update for JEE Recall OS.
+          Message the developer directly, report a bug, request a stream or exam update, or suggest a new feature for Recall OS.
         </p>
       </div>
 
@@ -357,7 +380,7 @@ function StudentDeveloperSupportView({
 }
 
 // ============================================================================
-// Developer Admin Hub: Access Requests & Blocking, Inbox, Learner Performance
+// Developer Admin Hub: Access & Stream Override, Inbox, Performance, Storage
 // ============================================================================
 function DeveloperAdminHub({
   googleUser,
@@ -378,6 +401,11 @@ function DeveloperAdminHub({
   const [reasonMode, setReasonMode] = useState<'blocked' | 'rejected'>('blocked');
   const [reasonText, setReasonText] = useState('');
 
+  // Developer Stream/Exam override editor state
+  const [editingStreamUid, setEditingStreamUid] = useState<string | null>(null);
+  const [draftStream, setDraftStream] = useState<StreamId>('science-pcm');
+  const [draftExam, setDraftExam] = useState<ExamTarget>('JEE Main');
+
   // Inbox state
   const [messages, setMessages] = useState<DeveloperMessageRecord[]>([]);
   const [loadingInbox, setLoadingInbox] = useState(true);
@@ -386,6 +414,16 @@ function DeveloperAdminHub({
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({});
   const [statusDrafts, setStatusDrafts] = useState<Record<string, DeveloperMessageStatus>>({});
   const [savingMsgId, setSavingMsgId] = useState<string | null>(null);
+
+  // Storage manager state (loaded on demand when tab opened or refreshed)
+  const [storageSummary, setStorageSummary] = useState<FirestoreStorageSummary | null>(null);
+  const [loadingStorage, setLoadingStorage] = useState(false);
+  const [storageSearch, setStorageSearch] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState<{
+    uid: string;
+    mode: DeleteActionMode;
+  } | null>(null);
+  const [deletingStorageUid, setDeletingStorageUid] = useState<string | null>(null);
 
   const loadAccess = useCallback(async () => {
     setLoadingAccess(true);
@@ -419,10 +457,36 @@ function DeveloperAdminHub({
     }
   }, [onToast]);
 
+  const loadStorage = useCallback(
+    async (notify = false) => {
+      setLoadingStorage(true);
+      try {
+        const summary = await scanFirestoreStorageForDeveloper(150);
+        setStorageSummary(summary);
+        if (notify) {
+          onToast(
+            `Scanned ${summary.totalDocs} docs across ${summary.users.length} account${summary.users.length === 1 ? '' : 's'}`,
+          );
+        }
+      } catch {
+        onToast('Could not scan Firebase storage right now');
+      } finally {
+        setLoadingStorage(false);
+      }
+    },
+    [onToast],
+  );
+
   useEffect(() => {
     void loadAccess();
     void loadInbox();
   }, [loadAccess, loadInbox]);
+
+  useEffect(() => {
+    if (activeTab === 'storage' && !storageSummary && !loadingStorage) {
+      void loadStorage(false);
+    }
+  }, [activeTab, storageSummary, loadingStorage, loadStorage]);
 
   const accessCounts = useMemo(() => {
     let pending = 0;
@@ -448,10 +512,14 @@ function DeveloperAdminHub({
     return accessRecords.filter((r) => {
       if (accessFilter !== 'all' && r.status !== accessFilter) return false;
       if (q) {
+        const streamLabel = getStreamConfig(r.stream).label.toLowerCase();
+        const examLabel = formatExamLabel(r.examTarget).toLowerCase();
         return (
           r.displayName.toLowerCase().includes(q) ||
           r.email.toLowerCase().includes(q) ||
-          r.note.toLowerCase().includes(q)
+          r.note.toLowerCase().includes(q) ||
+          streamLabel.includes(q) ||
+          examLabel.includes(q)
         );
       }
       return true;
@@ -466,11 +534,28 @@ function DeveloperAdminHub({
     });
   }, [messages, inboxType, inboxStatus]);
 
+  const filteredStorageUsers = useMemo(() => {
+    if (!storageSummary) return [];
+    const q = storageSearch.trim().toLowerCase();
+    if (!q) return storageSummary.users;
+    return storageSummary.users.filter((u) => {
+      const streamLabel = getStreamConfig(u.stream).label.toLowerCase();
+      return (
+        u.displayName.toLowerCase().includes(q) ||
+        u.email.toLowerCase().includes(q) ||
+        u.uid.toLowerCase().includes(q) ||
+        streamLabel.includes(q) ||
+        formatExamLabel(u.examTarget).toLowerCase().includes(q)
+      );
+    });
+  }, [storageSummary, storageSearch]);
+
   const handleSetStatus = async (
     target: {
       uid: string;
       email: string;
       displayName: string;
+      stream?: StreamId;
       examTarget: AccessControlRecord['examTarget'];
       note?: string;
     },
@@ -492,6 +577,35 @@ function DeveloperAdminHub({
       await loadAccess();
     } catch {
       onToast('Could not update access status');
+    } finally {
+      setActionUid(null);
+    }
+  };
+
+  const openStreamEditor = (rec: AccessControlRecord) => {
+    setReasonTargetUid(null);
+    setEditingStreamUid(rec.uid);
+    setDraftStream(rec.stream);
+    setDraftExam(coerceExamForStream(rec.stream, rec.examTarget));
+  };
+
+  const handleSaveStreamOverride = async (rec: AccessControlRecord) => {
+    setActionUid(rec.uid);
+    try {
+      const coercedExam = coerceExamForStream(draftStream, draftExam);
+      await updateStudentStreamExamByDeveloper(
+        googleUser,
+        rec,
+        draftStream,
+        coercedExam,
+      );
+      setEditingStreamUid(null);
+      onToast(
+        `Updated ${rec.displayName} to ${getStreamConfig(draftStream).shortLabel} · ${formatExamLabel(coercedExam)}`,
+      );
+      await loadAccess();
+    } catch {
+      onToast('Could not update student stream & exam');
     } finally {
       setActionUid(null);
     }
@@ -527,23 +641,64 @@ function DeveloperAdminHub({
   };
 
   const handleQuickBlockFromInbox = async (msg: DeveloperMessageRecord) => {
+    const existing = accessRecords.find((r) => r.uid === msg.ownerId);
     await handleSetStatus(
       {
         uid: msg.ownerId,
         email: msg.senderEmail,
         displayName: msg.senderName,
-        examTarget: 'JEE Main',
-        note: '',
+        stream: existing?.stream || 'science-pcm',
+        examTarget: existing?.examTarget || 'JEE Main',
+        note: existing?.note || '',
       },
       'blocked',
       'Blocked by developer',
     );
   };
 
+  const handleExecuteStorageDelete = async (
+    userReport: UserStorageReport,
+    mode: DeleteActionMode,
+  ) => {
+    setDeletingStorageUid(userReport.uid);
+    try {
+      let deletedDocs = 0;
+      if (mode === 'study') {
+        const res = await deleteUserStudyDataByDeveloper(userReport.uid);
+        deletedDocs = res.deletedDocs;
+        onToast(
+          `Cleared study data for ${userReport.displayName} (${deletedDocs} doc${deletedDocs === 1 ? '' : 's'})`,
+        );
+      } else if (mode === 'messages') {
+        const res = await deleteUserMessagesByDeveloper(userReport.uid);
+        deletedDocs = res.deletedDocs;
+        onToast(
+          `Deleted messages for ${userReport.displayName} (${deletedDocs} doc${deletedDocs === 1 ? '' : 's'})`,
+        );
+        void loadInbox();
+      } else {
+        const isSelf = userReport.uid === googleUser.uid;
+        const res = await deleteAllUserDataByDeveloper(userReport.uid, !isSelf);
+        deletedDocs = res.deletedDocs;
+        onToast(
+          `Deleted all cloud data for ${userReport.displayName} (${deletedDocs} doc${deletedDocs === 1 ? '' : 's'})`,
+        );
+        void loadAccess();
+        void loadInbox();
+      }
+      setConfirmDelete(null);
+      await loadStorage(false);
+    } catch {
+      onToast('Could not delete stored data. Please try again.');
+    } finally {
+      setDeletingStorageUid(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Main Section Tabs */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div className="flex items-start gap-3">
           <div className="w-11 h-11 rounded-xl liquid-glass-inset flex items-center justify-center ui-accent-text shrink-0">
             <Shield className="w-5 h-5" />
@@ -553,19 +708,19 @@ function DeveloperAdminHub({
               Developer Hub
             </h1>
             <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
-              Approve join requests, block or unblock accounts, reply to student reports, and monitor performance.
+              Approve or block students, adjust stream &amp; exam targets, reply to messages, monitor performance, and manage Firebase storage.
             </p>
           </div>
         </div>
 
-        <div className="inline-flex p-1 gap-1 ui-segmented self-start sm:self-auto" role="tablist">
+        <div className="inline-flex flex-wrap p-1 gap-1 ui-segmented self-start lg:self-auto" role="tablist">
           <button
             type="button"
             role="tab"
             aria-selected={activeTab === 'access'}
             data-active={activeTab === 'access'}
             onClick={() => setActiveTab('access')}
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
           >
             <UserCheck className="w-3.5 h-3.5" />
             Access {accessCounts.pending > 0 ? `(${accessCounts.pending})` : ''}
@@ -576,7 +731,7 @@ function DeveloperAdminHub({
             aria-selected={activeTab === 'inbox'}
             data-active={activeTab === 'inbox'}
             onClick={() => setActiveTab('inbox')}
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
           >
             <Inbox className="w-3.5 h-3.5" />
             Inbox {openInboxCount > 0 ? `(${openInboxCount})` : ''}
@@ -587,15 +742,26 @@ function DeveloperAdminHub({
             aria-selected={activeTab === 'performance'}
             data-active={activeTab === 'performance'}
             onClick={() => setActiveTab('performance')}
-            className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
           >
             <Users className="w-3.5 h-3.5" />
             Performance
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'storage'}
+            data-active={activeTab === 'storage'}
+            onClick={() => setActiveTab('storage')}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+          >
+            <HardDrive className="w-3.5 h-3.5" />
+            Storage
+          </button>
         </div>
       </div>
 
-      {/* TAB 1: ACCESS REQUESTS & BLOCKING */}
+      {/* TAB 1: ACCESS REQUESTS, STREAM/EXAM OVERRIDES & BLOCKING */}
       {activeTab === 'access' && (
         <section className="liquid-glass p-5 sm:p-6 space-y-5">
           <div className="flex flex-wrap items-center justify-between gap-3">
@@ -631,7 +797,7 @@ function DeveloperAdminHub({
                 type="text"
                 value={accessSearch}
                 onChange={(e) => setAccessSearch(e.target.value)}
-                placeholder="Search students by name, email, or note..."
+                placeholder="Search students by name, email, stream, exam, or note..."
                 className="w-full min-h-[42px] pl-10 pr-3.5 py-2 text-xs font-medium ui-input"
               />
             </div>
@@ -676,6 +842,9 @@ function DeveloperAdminHub({
               {filteredAccess.map((rec) => {
                 const isBusy = actionUid === rec.uid;
                 const showingReasonBox = reasonTargetUid === rec.uid;
+                const showingStreamEditor = editingStreamUid === rec.uid;
+                const recStreamCfg = getStreamConfig(rec.stream);
+
                 return (
                   <div
                     key={rec.uid}
@@ -698,8 +867,9 @@ function DeveloperAdminHub({
                           >
                             {rec.status}
                           </span>
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                            · {rec.examTarget}
+                          <span className="inline-flex items-center gap-1 text-[11px] font-semibold ui-accent-text">
+                            <GraduationCap className="w-3 h-3" />
+                            {recStreamCfg.shortLabel} · {formatExamLabel(rec.examTarget)}
                           </span>
                         </div>
                         <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
@@ -720,6 +890,20 @@ function DeveloperAdminHub({
 
                       {/* Quick Action Buttons */}
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() =>
+                            showingStreamEditor
+                              ? setEditingStreamUid(null)
+                              : openStreamEditor(rec)
+                          }
+                          className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          <Pencil className="w-3.5 h-3.5" />
+                          Stream / Exam
+                        </button>
+
                         {rec.status !== 'approved' && (
                           <button
                             type="button"
@@ -746,6 +930,7 @@ function DeveloperAdminHub({
                             type="button"
                             disabled={isBusy}
                             onClick={() => {
+                              setEditingStreamUid(null);
                               setReasonTargetUid(rec.uid);
                               setReasonMode('rejected');
                               setReasonText('');
@@ -762,6 +947,7 @@ function DeveloperAdminHub({
                             type="button"
                             disabled={isBusy}
                             onClick={() => {
+                              setEditingStreamUid(null);
                               setReasonTargetUid(rec.uid);
                               setReasonMode('blocked');
                               setReasonText('');
@@ -774,6 +960,65 @@ function DeveloperAdminHub({
                         )}
                       </div>
                     </div>
+
+                    {/* Inline Developer Stream & Exam Override Editor */}
+                    {showingStreamEditor && (
+                      <div className="pt-3 border-t border-slate-900/10 dark:border-white/12 space-y-2.5">
+                        <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Override stream &amp; target exam for {rec.displayName} (updates their interface live):
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-2">
+                          <select
+                            aria-label="Student academic stream"
+                            value={draftStream}
+                            onChange={(e) => {
+                              const nextS = e.target.value as StreamId;
+                              setDraftStream(nextS);
+                              setDraftExam((prev) => coerceExamForStream(nextS, prev));
+                            }}
+                            className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-semibold ui-input cursor-pointer"
+                          >
+                            {ALL_STREAMS.map((id) => (
+                              <option key={id} value={id}>
+                                {getStreamConfig(id).label}
+                              </option>
+                            ))}
+                          </select>
+
+                          <select
+                            aria-label="Student target exam"
+                            value={draftExam}
+                            onChange={(e) => setDraftExam(e.target.value as ExamTarget)}
+                            className="flex-1 min-h-[38px] px-3 py-1.5 text-xs font-semibold ui-input cursor-pointer"
+                          >
+                            {getExamsForStream(draftStream).map((ex) => (
+                              <option key={ex} value={ex}>
+                                {formatExamLabel(ex)}
+                              </option>
+                            ))}
+                          </select>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => void handleSaveStreamOverride(rec)}
+                              className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-primary px-3.5 py-1.5 text-xs font-bold cursor-pointer disabled:opacity-60"
+                            >
+                              <CheckCircle2 className="w-3.5 h-3.5" />
+                              Save
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setEditingStreamUid(null)}
+                              className="min-h-[38px] ui-btn-secondary px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Inline Reason Confirmation for Blocking / Rejecting */}
                     {showingReasonBox && (
@@ -993,6 +1238,316 @@ function DeveloperAdminHub({
           onClose={() => setActiveTab('access')}
           onToast={onToast}
         />
+      )}
+
+      {/* TAB 4: FIREBASE STORAGE MONITOR & DATA MANAGER */}
+      {activeTab === 'storage' && (
+        <section className="liquid-glass p-5 sm:p-6 space-y-6">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl liquid-glass-inset flex items-center justify-center ui-accent-text shrink-0">
+                <Database className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white">
+                  Firebase Storage Monitor
+                </h2>
+                <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                  Live estimate of Firestore document storage per user against the 1 GiB (1,024 MB) Firebase Spark free tier. Delete user study vaults or messages anytime to reclaim space.
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void loadStorage(true)}
+              disabled={loadingStorage}
+              className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-primary px-3.5 py-1.5 text-xs font-bold cursor-pointer disabled:opacity-60 shrink-0"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingStorage ? 'animate-spin' : ''}`} />
+              {loadingStorage ? 'Scanning...' : 'Scan storage'}
+            </button>
+          </div>
+
+          {loadingStorage && !storageSummary ? (
+            <div className="rounded-xl liquid-glass-inset p-8 text-center space-y-2">
+              <div className="w-7 h-7 mx-auto rounded-full border-2 border-indigo-500/30 border-t-indigo-600 dark:border-t-indigo-400 animate-spin" />
+              <p className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                Calculating Firestore document storage across all accounts...
+              </p>
+            </div>
+          ) : storageSummary ? (
+            <>
+              {/* Storage Capacity KPIs */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-xl liquid-glass-inset p-4">
+                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Storage used
+                  </span>
+                  <p className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white">
+                    {formatMegabytes(storageSummary.totalUsedBytes, 3)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                    {formatBytesCompact(storageSummary.totalUsedBytes)} ·{' '}
+                    {storageSummary.usedPercent < 0.01 && storageSummary.totalUsedBytes > 0
+                      ? '<0.01%'
+                      : `${storageSummary.usedPercent.toFixed(2)}%`}{' '}
+                    of free tier
+                  </p>
+                </div>
+
+                <div className="rounded-xl liquid-glass-inset p-4">
+                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Free storage left
+                  </span>
+                  <p className="mt-1 text-2xl font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
+                    {formatMegabytes(storageSummary.remainingBytes, 2)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                    Out of 1,024.00 MB (1 GiB Spark tier)
+                  </p>
+                </div>
+
+                <div className="rounded-xl liquid-glass-inset p-4">
+                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Stored records
+                  </span>
+                  <p className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white">
+                    {storageSummary.totalDocs.toLocaleString()}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                    Across {storageSummary.users.length} account
+                    {storageSummary.users.length === 1 ? '' : 's'}
+                    {storageSummary.isTruncated ? ' (capped scan)' : ''}
+                  </p>
+                </div>
+              </div>
+
+              {/* Overall Capacity Progress Bar */}
+              <div className="rounded-xl liquid-glass-inset p-4 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                  <span className="font-bold text-slate-900 dark:text-white">
+                    Firebase Spark Free Quota (1,024 MB)
+                  </span>
+                  <span className="text-slate-600 dark:text-slate-300">
+                    {formatMegabytes(storageSummary.totalUsedBytes, 3)} used ·{' '}
+                    {formatMegabytes(storageSummary.remainingBytes, 2)} remaining
+                  </span>
+                </div>
+                <div className="h-2.5 rounded-full bg-slate-900/10 dark:bg-white/12 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all ${
+                      storageSummary.usedPercent >= 80
+                        ? 'bg-rose-600 dark:bg-rose-400'
+                        : storageSummary.usedPercent >= 50
+                          ? 'bg-amber-500 dark:bg-amber-400'
+                          : 'bg-indigo-600 dark:bg-indigo-400'
+                    }`}
+                    style={{
+                      width: `${Math.max(
+                        storageSummary.totalUsedBytes > 0 ? 1 : 0,
+                        Math.min(100, storageSummary.usedPercent),
+                      )}%`,
+                    }}
+                  />
+                </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Last scanned {formatShortTime(storageSummary.scannedAtMs)}. Includes Firestore document paths, field metadata, study concepts, traps, backlog logs, activity logs, access records, and messages.
+                </p>
+              </div>
+
+              {/* Search Bar */}
+              <div className="relative">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={storageSearch}
+                  onChange={(e) => setStorageSearch(e.target.value)}
+                  placeholder="Filter accounts by name, email, stream, or exam..."
+                  className="w-full min-h-[42px] pl-10 pr-3.5 py-2 text-xs font-medium ui-input"
+                />
+              </div>
+
+              {/* Per-User Storage List */}
+              {filteredStorageUsers.length === 0 ? (
+                <div className="rounded-xl liquid-glass-inset p-8 text-center text-xs text-slate-600 dark:text-slate-300">
+                  No accounts match your filter.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {filteredStorageUsers.map((u) => {
+                    const sharePct =
+                      storageSummary.totalUsedBytes > 0
+                        ? Math.round((u.totalBytes / storageSummary.totalUsedBytes) * 100)
+                        : 0;
+                    const isSelf = u.uid === googleUser.uid;
+                    const isDeleting = deletingStorageUid === u.uid;
+                    const hasStudyDocs =
+                      u.hasProfile ||
+                      u.breakdown.conceptsCount > 0 ||
+                      u.breakdown.mistakesCount > 0 ||
+                      u.breakdown.backlogCount > 0 ||
+                      u.breakdown.activityCount > 0;
+                    const hasMessages = u.breakdown.messagesCount > 0;
+                    const activeConfirm =
+                      confirmDelete?.uid === u.uid ? confirmDelete.mode : null;
+
+                    return (
+                      <div
+                        key={u.uid}
+                        className="rounded-xl liquid-glass-inset p-4 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                          <div className="min-w-0 space-y-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-bold text-slate-900 dark:text-white">
+                                {u.displayName}
+                              </span>
+                              {isSelf && (
+                                <span className="text-[10px] font-bold uppercase tracking-wide ui-accent-text">
+                                  Developer (You)
+                                </span>
+                              )}
+                              {u.accessStatus !== 'none' && (
+                                <span className="text-[11px] font-semibold uppercase text-slate-500 dark:text-slate-400">
+                                  · {u.accessStatus}
+                                </span>
+                              )}
+                              <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                                · {getStreamConfig(u.stream).shortLabel} ·{' '}
+                                {formatExamLabel(u.examTarget)}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                              {u.email || u.uid}
+                            </p>
+                          </div>
+
+                          <div className="sm:text-right shrink-0 tabular-nums">
+                            <p className="text-sm font-extrabold text-slate-900 dark:text-white">
+                              {formatMegabytes(u.totalBytes, 3)}{' '}
+                              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                                ({formatBytesCompact(u.totalBytes)})
+                              </span>
+                            </p>
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300">
+                              {u.totalDocs} doc{u.totalDocs === 1 ? '' : 's'} · {sharePct}% of used
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Storage Share Mini Bar */}
+                        <div className="h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400"
+                            style={{ width: `${Math.max(u.totalBytes > 0 ? 2 : 0, sharePct)}%` }}
+                          />
+                        </div>
+
+                        {/* Collection Breakdown */}
+                        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                          <span>
+                            Concepts: <strong>{u.breakdown.conceptsCount}</strong> (
+                            {formatBytesCompact(u.breakdown.conceptsBytes)})
+                          </span>
+                          <span>
+                            Traps: <strong>{u.breakdown.mistakesCount}</strong> (
+                            {formatBytesCompact(u.breakdown.mistakesBytes)})
+                          </span>
+                          <span>
+                            Backlog: <strong>{u.breakdown.backlogCount}</strong> (
+                            {formatBytesCompact(u.breakdown.backlogBytes)})
+                          </span>
+                          <span>
+                            Activity: <strong>{u.breakdown.activityCount}</strong> (
+                            {formatBytesCompact(u.breakdown.activityBytes)})
+                          </span>
+                          <span>
+                            Messages: <strong>{u.breakdown.messagesCount}</strong> (
+                            {formatBytesCompact(u.breakdown.messagesBytes)})
+                          </span>
+                        </div>
+
+                        {/* Cleanup Action Buttons */}
+                        <div className="pt-2.5 border-t border-slate-900/10 dark:border-white/12 flex flex-wrap items-center justify-between gap-2">
+                          {activeConfirm ? (
+                            <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-rose-500/10 border border-rose-500/20 px-3 py-2">
+                              <span className="text-xs font-semibold text-rose-700 dark:text-rose-300">
+                                {activeConfirm === 'study'
+                                  ? `Erase all study data (concepts, traps, backlog, activity) for ${u.displayName}?`
+                                  : activeConfirm === 'messages'
+                                    ? `Delete all ${u.breakdown.messagesCount} developer messages from ${u.displayName}?`
+                                    : isSelf
+                                      ? `Erase all your study data and messages? (Your developer access stays active.)`
+                                      : `Delete ALL Firebase data and access record for ${u.displayName}?`}
+                              </span>
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() =>
+                                    void handleExecuteStorageDelete(u, activeConfirm)
+                                  }
+                                  className="min-h-[34px] ui-btn-danger-solid px-3 py-1 text-xs font-bold cursor-pointer disabled:opacity-60"
+                                >
+                                  {isDeleting ? 'Deleting...' : 'Confirm delete'}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isDeleting}
+                                  onClick={() => setConfirmDelete(null)}
+                                  className="min-h-[34px] ui-btn-secondary px-3 py-1 text-xs font-semibold cursor-pointer"
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <button
+                                type="button"
+                                disabled={!hasStudyDocs || isDeleting}
+                                onClick={() =>
+                                  setConfirmDelete({ uid: u.uid, mode: 'study' })
+                                }
+                                className="min-h-[34px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 py-1 text-xs font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Clear study data
+                              </button>
+                              <button
+                                type="button"
+                                disabled={!hasMessages || isDeleting}
+                                onClick={() =>
+                                  setConfirmDelete({ uid: u.uid, mode: 'messages' })
+                                }
+                                className="min-h-[34px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 py-1 text-xs font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Delete messages
+                              </button>
+                              <button
+                                type="button"
+                                disabled={u.totalDocs === 0 || isDeleting}
+                                onClick={() =>
+                                  setConfirmDelete({ uid: u.uid, mode: 'all' })
+                                }
+                                className="min-h-[34px] inline-flex items-center gap-1.5 ui-btn-danger px-3 py-1 text-xs font-semibold cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                                Delete all data
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
+          ) : null}
+        </section>
       )}
     </div>
   );

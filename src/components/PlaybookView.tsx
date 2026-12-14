@@ -1,13 +1,20 @@
 import { useEffect, useState } from 'react';
 import { Play, Pause, RotateCcw } from 'lucide-react';
+import type { ExamTarget } from '../types';
 import { PLAYBOOK_RULES, formatTimer, playChime } from '../utils/scheduler';
+import { formatExamLabel } from '../utils/streams';
 
 interface PlaybookViewProps {
+  examTarget?: ExamTarget;
   isDark?: boolean;
   onToast: (msg: string) => void;
 }
 
-export function PlaybookView({ isDark = false, onToast }: PlaybookViewProps) {
+export function PlaybookView({
+  examTarget,
+  isDark = false,
+  onToast,
+}: PlaybookViewProps) {
   const [secondsLeft, setSecondsLeft] = useState(600);
   const [running, setRunning] = useState(false);
   const [recallNotes, setRecallNotes] = useState('');
@@ -34,6 +41,8 @@ export function PlaybookView({ isDark = false, onToast }: PlaybookViewProps) {
     setSecondsLeft(600);
   };
 
+  const targetExamText = examTarget ? formatExamLabel(examTarget) : 'exam';
+
   return (
     <div className="space-y-6">
       <div>
@@ -41,7 +50,7 @@ export function PlaybookView({ isDark = false, onToast }: PlaybookViewProps) {
           Recall Playbook
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-          Why 1-3-7-21 active recall flattens the forgetting curve before JEE exam day.
+          Why 1-3-7-21 active recall flattens the forgetting curve before {targetExamText} day.
         </p>
       </div>
 

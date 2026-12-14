@@ -8,59 +8,27 @@ import type {
   MaterialSeedId,
   MaterialYouConfig,
   MistakeCategory,
+  StreamId,
   Subject,
   ThemeMode,
   UiStyle,
   UserPreferences,
 } from '../types';
+import {
+  ALL_SUBJECTS,
+  coerceExamForStream,
+  getStreamConfig,
+  inferStreamFromExam,
+  isValidExamTarget,
+  isValidStreamId,
+  isValidSubject,
+} from './streams';
 
 export const STORAGE_KEY = 'jeeos2';
 
-export const SUBJECTS: Subject[] = [
-  'Physics',
-  'Physical Chem',
-  'Organic Chem',
-  'Inorganic Chem',
-  'Maths',
-];
+export const SUBJECTS: Subject[] = ALL_SUBJECTS;
 
-export const CHAPTERS: string[] = [
-  'Thermodynamics',
-  'Electrostatics',
-  'Kinematics',
-  'Laws of Motion',
-  'Rotational Motion',
-  'SHM',
-  'Waves',
-  'Current Electricity',
-  'EMI',
-  'Ray Optics',
-  'Modern Physics',
-  'Mole Concept',
-  'Chemical Equilibrium',
-  'Electrochemistry',
-  'Kinetics',
-  'GOC',
-  'Hydrocarbons',
-  'Carbonyl Compounds',
-  'Chemical Bonding',
-  'Coordination Compounds',
-  'p-Block',
-  'Quadratics',
-  'Complex Numbers',
-  'Sequences & Series',
-  'P&C',
-  'Binomial',
-  'Matrices',
-  'Straight Lines',
-  'Circles',
-  'Conics',
-  'Limits & Derivatives',
-  'Definite Integration',
-  'Differential Equations',
-  'Vectors & 3D',
-  'Probability',
-];
+export const CHAPTERS: string[] = getStreamConfig('science-pcm').chapters;
 
 export const MISTAKE_CATEGORIES: MistakeCategory[] = [
   'Formula forgotten',
@@ -68,6 +36,9 @@ export const MISTAKE_CATEGORIES: MistakeCategory[] = [
   'Calculation slip',
   'Misread question',
   'No derivation clarity',
+  'Rule / section forgotten',
+  'Format / journal trap',
+  'Concept / date mix-up',
 ];
 
 export const STAGE_NAMES = ['Day 1', 'Day 3', 'Day 7', 'Day 21', 'Mastered'] as const;
@@ -536,6 +507,7 @@ export function normalizeMaterialYouConfig(raw: unknown): MaterialYouConfig {
 
 export const DEFAULT_PREFS: UserPreferences = {
   dailyGoal: 5,
+  stream: 'science-pcm',
   defaultSubject: 'Physics',
   backlogAutoPrompt: true,
   replaySound: true,
@@ -546,8 +518,6 @@ export const DEFAULT_PREFS: UserPreferences = {
   glass: { ...DEFAULT_GLASS_CONFIG },
   materialYou: { ...DEFAULT_MATERIAL_YOU_CONFIG },
 };
-
-const EXAM_TARGETS: ExamTarget[] = ['JEE Main', 'JEE Advanced', 'Both'];
 
 export function normalizePrefs(raw: unknown): UserPreferences {
   if (!raw || typeof raw !== 'object') {
@@ -563,9 +533,22 @@ export function normalizePrefs(raw: unknown): UserPreferences {
     Number.isFinite(dailyGoalRaw) && dailyGoalRaw >= 1
       ? Math.min(30, Math.max(1, Math.round(dailyGoalRaw)))
       : DEFAULT_PREFS.dailyGoal;
-  const defaultSubject = SUBJECTS.includes(obj.defaultSubject as Subject)
-    ? (obj.defaultSubject as Subject)
-    : DEFAULT_PREFS.defaultSubject;
+
+  const stream: StreamId = isValidStreamId(obj.stream)
+    ? obj.stream
+    : isValidExamTarget(obj.examTarget)
+      ? inferStreamFromExam(obj.examTarget)
+      : DEFAULT_PREFS.stream;
+
+  const streamCfg = getStreamConfig(stream);
+  const examTarget: ExamTarget = isValidExamTarget(obj.examTarget)
+    ? coerceExamForStream(stream, obj.examTarget)
+    : streamCfg.defaultExam;
+
+  const defaultSubject: Subject = isValidSubject(obj.defaultSubject)
+    ? obj.defaultSubject
+    : streamCfg.subjects[0];
+
   const backlogAutoPrompt =
     typeof obj.backlogAutoPrompt === 'boolean'
       ? obj.backlogAutoPrompt
@@ -574,9 +557,6 @@ export function normalizePrefs(raw: unknown): UserPreferences {
     typeof obj.replaySound === 'boolean'
       ? obj.replaySound
       : DEFAULT_PREFS.replaySound;
-  const examTarget = EXAM_TARGETS.includes(obj.examTarget as ExamTarget)
-    ? (obj.examTarget as ExamTarget)
-    : DEFAULT_PREFS.examTarget;
   const examDate =
     typeof obj.examDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(obj.examDate)
       ? obj.examDate
@@ -589,6 +569,7 @@ export function normalizePrefs(raw: unknown): UserPreferences {
 
   return {
     dailyGoal,
+    stream,
     defaultSubject,
     backlogAutoPrompt,
     replaySound,
@@ -601,51 +582,45 @@ export function normalizePrefs(raw: unknown): UserPreferences {
   };
 }
 
-export function createSeedState(): AppState {
+export function createSeedState(
+  stream: StreamId = 'science-pcm',
+  examTarget?: ExamTarget,
+): AppState {
   const t = todayISO();
+  const cfg = getStreamConfig(stream);
+  const resolvedExam = examTarget
+    ? coerceExamForStream(stream, examTarget)
+    : stream === 'science-pcm'
+      ? DEFAULT_PREFS.examTarget
+      : cfg.defaultExam;
+
   return {
     sample: 1,
     rt: '20:00',
     prefs: {
       ...DEFAULT_PREFS,
+      stream,
+      examTarget: resolvedExam,
+      defaultSubject: cfg.subjects[0],
       glass: { ...DEFAULT_GLASS_CONFIG },
       materialYou: { ...DEFAULT_MATERIAL_YOU_CONFIG },
     },
-    c: [
-      {
-        id: uid(),
-        sub: 'Physics',
-        ch: 'Thermodynamics',
-        t: 'First Law & polytropic heat capacity',
-        f: 'ΔQ = ΔU + ΔW ; ΔU = nCvΔT\nC = Cv + R/(1−x)  for PV^x = const',
-        h: 'nC dT = nCv dT + P dV, and P dV = −nR dT/(x−1) from PV^x = K and PV = nRT.',
-        k: 0,
-        lr: addDays(t, -1),
-        due: t,
-        rc: 0,
-      },
-      {
-        id: uid(),
-        sub: 'Physics',
-        ch: 'Electrostatics',
-        t: 'Field of a uniformly charged solid sphere',
-        f: 'E_in = kQr/R³  (r < R)\nE_out = kQ/r²  (r ≥ R)',
-        h: 'Gauss law with q_enc = Q(r/R)³.',
-        k: 1,
-        lr: addDays(t, -2),
-        due: t,
-        rc: 0,
-      },
-    ],
+    c: cfg.sampleConcepts.map((item, idx) => ({
+      id: uid(),
+      sub: item.sub,
+      ch: item.ch,
+      t: item.t,
+      f: item.f,
+      h: item.h,
+      k: idx === 0 ? 0 : 1,
+      lr: addDays(t, idx === 0 ? -1 : -2),
+      due: t,
+      rc: 0,
+    })),
     m: [
       {
         id: uid(),
-        sub: 'Physics',
-        ch: 'Thermodynamics',
-        cn: 'Carnot efficiency',
-        cat: 'Sign / unit trap',
-        what: 'Used °C in η = 1 − T₂/T₁; mixed Physics ΔW = +PΔV with Chemistry ΔW = −PΔV.',
-        rule: 'Convert °C → K first. Physics: work BY gas is +ve. Chemistry: work ON gas is +ve.',
+        ...cfg.sampleMistake,
         sev: 'HIGH',
       },
     ],
@@ -655,18 +630,25 @@ export function createSeedState(): AppState {
   };
 }
 
-export function emptySubjectCounts(): Record<Subject, number> {
-  return {
-    Physics: 0,
-    'Physical Chem': 0,
-    'Organic Chem': 0,
-    'Inorganic Chem': 0,
-    Maths: 0,
-  };
+export function emptySubjectCounts(
+  subjects: Subject[] = getStreamConfig('science-pcm').subjects,
+): Partial<Record<Subject, number>> {
+  const counts: Partial<Record<Subject, number>> = {};
+  for (const s of subjects) {
+    counts[s] = 0;
+  }
+  return counts;
 }
 
-export function sumSubjectCounts(bySub: Record<Subject, number>): number {
-  return SUBJECTS.reduce((sum, s) => sum + Math.max(0, Number(bySub[s]) || 0), 0);
+export function sumSubjectCounts(bySub: Partial<Record<Subject, number>>): number {
+  let total = 0;
+  for (const s of ALL_SUBJECTS) {
+    const val = Number(bySub[s]);
+    if (Number.isFinite(val) && val > 0) {
+      total += Math.round(val);
+    }
+  }
+  return total;
 }
 
 export function normalizeBacklogEntries(raw: unknown): BacklogEntry[] {
@@ -681,10 +663,12 @@ export function normalizeBacklogEntries(raw: unknown): BacklogEntry[] {
       obj.bySub && typeof obj.bySub === 'object'
         ? (obj.bySub as Record<string, unknown>)
         : {};
-    const bySub = emptySubjectCounts();
-    for (const s of SUBJECTS) {
+    const bySub: Partial<Record<Subject, number>> = {};
+    for (const s of ALL_SUBJECTS) {
       const n = Number(rawBySub[s]);
-      bySub[s] = Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+      if (Number.isFinite(n) && n > 0) {
+        bySub[s] = Math.min(999, Math.round(n));
+      }
     }
     const total = sumSubjectCounts(bySub);
     const note =
@@ -713,8 +697,8 @@ export function loadState(): AppState {
             last: parsed.st?.last ?? '',
             lm: parsed.st?.lm ?? '',
             lb: parsed.st?.lb ?? '',
-            ...(SUBJECTS.includes(parsed.st?.lastSub)
-              ? { lastSub: parsed.st.lastSub as Subject }
+            ...(isValidSubject(parsed.st?.lastSub)
+              ? { lastSub: parsed.st.lastSub }
               : {}),
             ...(typeof parsed.st?.lastCh === 'string' && parsed.st.lastCh.trim()
               ? { lastCh: parsed.st.lastCh.trim() }
@@ -917,7 +901,7 @@ export function exportICS(concepts: Concept[], timeHHMM: string): number {
   const icsText = [
     'BEGIN:VCALENDAR',
     'VERSION:2.0',
-    'PRODID:-//JEE Recall OS//EN',
+    'PRODID:-//Recall OS//EN',
     'CALSCALE:GREGORIAN',
     ...events,
     'END:VCALENDAR',
@@ -927,7 +911,7 @@ export function exportICS(concepts: Concept[], timeHHMM: string): number {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = 'jee-recall-reminders.ics';
+  a.download = 'recall-os-reminders.ics';
   a.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   return events.length;

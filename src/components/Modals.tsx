@@ -5,12 +5,11 @@ import type {
   BacklogEntry,
   Concept,
   MistakeCategory,
+  StreamId,
   Subject,
   TrapPrefill,
 } from '../types';
 import {
-  CHAPTERS,
-  MISTAKE_CATEGORIES,
   SUBJECTS,
   emptySubjectCounts,
   formatTimer,
@@ -20,6 +19,7 @@ import {
   sumSubjectCounts,
   todayISO,
 } from '../utils/scheduler';
+import { getStreamConfig, getSubjectsForStream } from '../utils/streams';
 import { MAX_CONCEPT_IMAGES, compressConceptImage } from '../utils/image';
 import { hasMathMarkup } from '../utils/math';
 import { MathText } from './MathText';
@@ -77,6 +77,7 @@ function ModalShell({ title, subtitle, onClose, children }: ModalShellProps) {
 }
 
 interface CaptureConceptModalProps {
+  stream: StreamId;
   defaultSubject?: Subject;
   defaultChapter?: string;
   onOpenFormulaGuide?: () => void;
@@ -93,14 +94,21 @@ interface CaptureConceptModalProps {
 }
 
 export function CaptureConceptModal({
-  defaultSubject = 'Physics',
+  stream,
+  defaultSubject,
   defaultChapter = '',
   onOpenFormulaGuide,
   onClose,
   onSave,
   onToast,
 }: CaptureConceptModalProps) {
-  const [sub, setSub] = useState<Subject>(defaultSubject);
+  const streamConfig = getStreamConfig(stream);
+  const availableSubjects = streamConfig.subjects;
+  const initialSub: Subject =
+    defaultSubject && availableSubjects.includes(defaultSubject)
+      ? defaultSubject
+      : availableSubjects[0];
+  const [sub, setSub] = useState<Subject>(initialSub);
   const [ch, setCh] = useState(defaultChapter);
   const [t, setT] = useState('');
   const [f, setF] = useState('');
@@ -191,7 +199,7 @@ export function CaptureConceptModal({
               onChange={(e) => setSub(e.target.value as Subject)}
               className="w-full min-h-[44px] ui-input px-3 text-sm font-medium text-slate-900 dark:text-slate-100"
             >
-              {SUBJECTS.map((s) => (
+              {availableSubjects.map((s) => (
                 <option
                   key={s}
                   value={s}
@@ -207,14 +215,14 @@ export function CaptureConceptModal({
               Chapter
             </label>
             <input
-              list="jee-chapters-datalist"
+              list="stream-chapters-datalist"
               value={ch}
               onChange={(e) => setCh(e.target.value)}
-              placeholder="e.g. Thermodynamics"
+              placeholder={`e.g. ${streamConfig.chapters[0] || 'Core chapter'}`}
               className="w-full min-h-[44px] ui-input px-3 text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400"
             />
-            <datalist id="jee-chapters-datalist">
-              {CHAPTERS.map((chapter) => (
+            <datalist id="stream-chapters-datalist">
+              {streamConfig.chapters.map((chapter) => (
                 <option key={chapter} value={chapter} />
               ))}
             </datalist>
@@ -228,7 +236,7 @@ export function CaptureConceptModal({
           <input
             value={t}
             onChange={(e) => setT(e.target.value)}
-            placeholder="e.g. Work done in adiabatic process"
+            placeholder={`e.g. ${streamConfig.sampleConcepts[0]?.t || 'Key topic or rule'}`}
             autoFocus
             className="w-full min-h-[44px] ui-input px-3 text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400"
           />
@@ -237,7 +245,7 @@ export function CaptureConceptModal({
         <div>
           <div className="flex items-center justify-between gap-2 mb-1.5">
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-              Core formula · supports LaTeX
+              {streamConfig.formulaLabel} · supports LaTeX
             </label>
             {onOpenFormulaGuide && (
               <button
@@ -252,7 +260,7 @@ export function CaptureConceptModal({
           <textarea
             value={f}
             onChange={(e) => setF(e.target.value)}
-            placeholder="e.g. W = \frac{P_1 V_1 - P_2 V_2}{\gamma - 1}"
+            placeholder={streamConfig.formulaPlaceholder}
             className="w-full min-h-[80px] ui-input p-3 font-mono text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400"
           />
           {hasMathMarkup(f, true) && (
@@ -267,12 +275,12 @@ export function CaptureConceptModal({
 
         <div>
           <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
-            The “why” in one line · use $...$ for inline LaTeX
+            {streamConfig.hintLabel} · use $...$ for inline LaTeX
           </label>
           <textarea
             value={h}
             onChange={(e) => setH(e.target.value)}
-            placeholder="How would you derive it in 10 seconds? e.g. From $PV^\gamma = K$..."
+            placeholder={streamConfig.hintPlaceholder}
             className="w-full min-h-[64px] ui-input p-3 text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400"
           />
           {hasMathMarkup(h, false) && (
@@ -495,6 +503,7 @@ export function ReplayModal({
 }
 
 interface LogTrapModalProps {
+  stream: StreamId;
   prefill?: TrapPrefill;
   defaultSubject?: Subject;
   onClose: () => void;
@@ -510,18 +519,31 @@ interface LogTrapModalProps {
 }
 
 export function LogTrapModal({
+  stream,
   prefill,
-  defaultSubject = 'Physics',
+  defaultSubject,
   onClose,
   onSave,
   onToast,
 }: LogTrapModalProps) {
-  const [sub, setSub] = useState<Subject>(prefill?.sub || defaultSubject);
+  const streamConfig = getStreamConfig(stream);
+  const availableSubjects = streamConfig.subjects;
+  const availableCategories = streamConfig.mistakeCategories;
+  const initialSub: Subject =
+    prefill?.sub && availableSubjects.includes(prefill.sub)
+      ? prefill.sub
+      : defaultSubject && availableSubjects.includes(defaultSubject)
+        ? defaultSubject
+        : availableSubjects[0];
+  const initialCat: MistakeCategory =
+    prefill?.cat && availableCategories.includes(prefill.cat)
+      ? prefill.cat
+      : availableCategories[0];
+
+  const [sub, setSub] = useState<Subject>(initialSub);
   const [ch, setCh] = useState(prefill?.ch || '');
   const [cn, setCn] = useState(prefill?.cn || '');
-  const [cat, setCat] = useState<MistakeCategory>(
-    prefill?.cat || MISTAKE_CATEGORIES[0],
-  );
+  const [cat, setCat] = useState<MistakeCategory>(initialCat);
   const [what, setWhat] = useState('');
   const [rule, setRule] = useState('');
 
@@ -558,7 +580,7 @@ export function LogTrapModal({
               onChange={(e) => setSub(e.target.value as Subject)}
               className="w-full min-h-[44px] ui-input px-3 text-sm font-medium text-slate-900 dark:text-slate-100"
             >
-              {SUBJECTS.map((s) => (
+              {availableSubjects.map((s) => (
                 <option
                   key={s}
                   value={s}
@@ -574,14 +596,14 @@ export function LogTrapModal({
               Chapter
             </label>
             <input
-              list="jee-chapters-datalist-trap"
+              list="stream-chapters-datalist-trap"
               value={ch}
               onChange={(e) => setCh(e.target.value)}
-              placeholder="e.g. Electrostatics"
+              placeholder={`e.g. ${streamConfig.chapters[0] || 'Core chapter'}`}
               className="w-full min-h-[44px] ui-input px-3 text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400"
             />
-            <datalist id="jee-chapters-datalist-trap">
-              {CHAPTERS.map((chapter) => (
+            <datalist id="stream-chapters-datalist-trap">
+              {streamConfig.chapters.map((chapter) => (
                 <option key={chapter} value={chapter} />
               ))}
             </datalist>
@@ -596,7 +618,7 @@ export function LogTrapModal({
             <input
               value={cn}
               onChange={(e) => setCn(e.target.value)}
-              placeholder="e.g. Carnot efficiency"
+              placeholder={`e.g. ${streamConfig.sampleMistake.cn}`}
               className="w-full min-h-[44px] ui-input px-3 text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400"
             />
           </div>
@@ -609,7 +631,7 @@ export function LogTrapModal({
               onChange={(e) => setCat(e.target.value as MistakeCategory)}
               className="w-full min-h-[44px] ui-input px-3 text-sm font-medium text-slate-900 dark:text-slate-100"
             >
-              {MISTAKE_CATEGORIES.map((c) => (
+              {availableCategories.map((c) => (
                 <option
                   key={c}
                   value={c}
@@ -630,7 +652,7 @@ export function LogTrapModal({
             value={what}
             onChange={(e) => setWhat(e.target.value)}
             autoFocus
-            placeholder="e.g. Used °C instead of K in $\eta = 1 - T_2/T_1$."
+            placeholder={`e.g. ${streamConfig.sampleMistake.what}`}
             className="w-full min-h-[84px] ui-input p-3 text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400"
           />
           {hasMathMarkup(what, false) && (
@@ -868,31 +890,39 @@ export function DataBackupModal({
 
 interface BacklogCheckinModalProps {
   entries: BacklogEntry[];
+  stream: StreamId;
   isDailyAuto: boolean;
-  onSave: (bySub: Record<Subject, number>, note: string) => void;
+  onSave: (bySub: Partial<Record<Subject, number>>, note: string) => void;
   onSkip: () => void;
 }
 
 export function BacklogCheckinModal({
   entries,
+  stream,
   isDailyAuto,
   onSave,
   onSkip,
 }: BacklogCheckinModalProps) {
   const today = todayISO();
+  const streamSubjects = getSubjectsForStream(stream);
   const sorted = [...entries].sort((a, b) => a.date.localeCompare(b.date));
   const todayEntry = sorted.find((e) => e.date === today);
   const previousEntry = sorted
     .filter((e) => e.date < today)
     .slice(-1)[0];
 
-  const initialCounts = todayEntry
-    ? { ...emptySubjectCounts(), ...todayEntry.bySub }
-    : previousEntry
-      ? { ...emptySubjectCounts(), ...previousEntry.bySub }
-      : emptySubjectCounts();
+  const baseCounts = emptySubjectCounts(streamSubjects);
+  const sourceEntry = todayEntry || previousEntry;
+  const initialCounts: Partial<Record<Subject, number>> = { ...baseCounts };
+  if (sourceEntry?.bySub) {
+    for (const sub of streamSubjects) {
+      if (typeof sourceEntry.bySub[sub] === 'number') {
+        initialCounts[sub] = sourceEntry.bySub[sub];
+      }
+    }
+  }
 
-  const [counts, setCounts] = useState<Record<Subject, number>>(initialCounts);
+  const [counts, setCounts] = useState<Partial<Record<Subject, number>>>(initialCounts);
   const [note, setNote] = useState(todayEntry?.note || '');
 
   const total = sumSubjectCounts(counts);
@@ -949,7 +979,7 @@ export function BacklogCheckinModal({
 
         {/* Per-subject inputs */}
         <div className="space-y-2.5">
-          {SUBJECTS.map((sub) => {
+          {streamSubjects.map((sub) => {
             const val = counts[sub] || 0;
             return (
               <div
@@ -1009,7 +1039,7 @@ export function BacklogCheckinModal({
             id="backlog-note-input"
             value={note}
             onChange={(e) => setNote(e.target.value)}
-            placeholder="e.g. Cleared 2 Electrostatics lectures, added Aldehydes"
+            placeholder="e.g. Cleared 2 chapters, added 1 revision topic"
             className="w-full min-h-[44px] ui-input px-3 text-sm text-slate-900 dark:text-slate-100 placeholder-slate-400"
           />
         </div>

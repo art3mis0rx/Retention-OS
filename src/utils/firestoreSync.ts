@@ -29,6 +29,7 @@ import type {
   Mistake,
   MistakeCategory,
   Severity,
+  StreamId,
   Subject,
   ThemeMode,
   UiStyle,
@@ -36,17 +37,24 @@ import type {
 import {
   DEFAULT_PREFS,
   MISTAKE_CATEGORIES,
-  SUBJECTS,
-  emptySubjectCounts,
   getDueConcepts,
   sumSubjectCounts,
 } from './scheduler';
+import {
+  ALL_EXAM_TARGETS,
+  ALL_SUBJECTS,
+  coerceExamForStream,
+  getSubjectsForStream,
+  inferStreamFromExam,
+  isValidStreamId,
+} from './streams';
 
 export const DEVELOPER_ADMIN_EMAIL = 'abhisheknvs1744@gmail.com';
 
 export function isDeveloperAccount(user: User | null): boolean {
   return Boolean(
     user &&
+      user.emailVerified === true &&
       typeof user.email === 'string' &&
       user.email.toLowerCase() === DEVELOPER_ADMIN_EMAIL,
   );
@@ -56,6 +64,7 @@ export interface DeveloperUserSummary {
   uid: string;
   email: string;
   displayName: string;
+  stream: StreamId;
   examTarget: ExamTarget;
   examDate: string;
   dailyGoal: number;
@@ -87,7 +96,6 @@ export interface DeveloperUserDetail {
 const ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const DATE_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const TIME_REGEX = /^[0-2][0-9]:[0-5][0-9]$/;
-const EXAM_TARGETS: ExamTarget[] = ['JEE Main', 'JEE Advanced', 'Both'];
 const SEVERITIES: Severity[] = ['HIGH', 'MED', 'FIXED'];
 
 function clampStr(val: unknown, maxLen: number): string {
@@ -115,12 +123,18 @@ function sanitizeTimeHHMM(val: unknown): string {
   return TIME_REGEX.test(s) ? s : '20:00';
 }
 
+function sanitizeStream(val: unknown, fallbackExam?: unknown): StreamId {
+  if (isValidStreamId(val)) return val;
+  if (fallbackExam !== undefined) return inferStreamFromExam(fallbackExam);
+  return 'science-pcm';
+}
+
 function sanitizeSubject(val: unknown): Subject {
-  return SUBJECTS.includes(val as Subject) ? (val as Subject) : 'Physics';
+  return ALL_SUBJECTS.includes(val as Subject) ? (val as Subject) : 'Physics';
 }
 
 function sanitizeOptionalSubject(val: unknown): Subject | '' {
-  return SUBJECTS.includes(val as Subject) ? (val as Subject) : '';
+  return ALL_SUBJECTS.includes(val as Subject) ? (val as Subject) : '';
 }
 
 function sanitizeCategory(val: unknown): MistakeCategory {
@@ -134,7 +148,7 @@ function sanitizeSeverity(val: unknown): Severity {
 }
 
 function sanitizeExamTarget(val: unknown): ExamTarget {
-  return EXAM_TARGETS.includes(val as ExamTarget) ? (val as ExamTarget) : 'JEE Main';
+  return ALL_EXAM_TARGETS.includes(val as ExamTarget) ? (val as ExamTarget) : 'JEE Main';
 }
 
 function sanitizeTheme(val: unknown): ThemeMode {
@@ -173,7 +187,7 @@ function computeProfileSummary(state: AppState) {
   if (state.bl.length > 0) {
     const sorted = [...state.bl].sort((a, b) => a.date.localeCompare(b.date));
     const latest = sorted[sorted.length - 1];
-    backlogTotal = clampInt(latest?.total ?? 0, 0, 4995, 0);
+    backlogTotal = clampInt(latest?.total ?? 0, 0, 9990, 0);
   }
 
   let totalReviews = 0;
@@ -200,10 +214,12 @@ function computeProfileSummary(state: AppState) {
 
 function buildUserProfilePayload(user: User, state: AppState, isCreate: boolean) {
   const summary = computeProfileSummary(state);
+  const stream = sanitizeStream(state.prefs.stream, state.prefs.examTarget);
   const base = {
     uid: user.uid,
     email: clampStr(user.email, 254),
     displayName: clampStr(user.displayName, 120),
+    stream,
     reminderTime: sanitizeTimeHHMM(state.rt),
     streak: clampInt(state.st.streak, 0, 10000, 0),
     lastActiveDate: sanitizeOptionalDate(state.st.last),
@@ -261,17 +277,47 @@ function buildMistakePayload(uid: string, m: Mistake, isCreate: boolean) {
   return isCreate ? { ...base, createdAt: serverTimestamp() } : base;
 }
 
+function parseBacklogBySub(d: Record<string, unknown>): Partial<Record<Subject, number>> {
+  const bySub: Partial<Record<Subject, number>> = {};
+  if (d.bySub && typeof d.bySub === 'object') {
+    const raw = d.bySub as Record<string, unknown>;
+    for (const s of ALL_SUBJECTS) {
+      const val = clampInt(raw[s], 0, 999, 0);
+      if (val > 0) bySub[s] = val;
+    }
+    return bySub;
+  }
+  const legacy: Array<[Subject, unknown]> = [
+    ['Physics', d.physics],
+    ['Physical Chem', d.physicalChem],
+    ['Organic Chem', d.organicChem],
+    ['Inorganic Chem', d.inorganicChem],
+    ['Maths', d.maths],
+  ];
+  for (const [sub, rawVal] of legacy) {
+    const val = clampInt(rawVal, 0, 999, 0);
+    if (val > 0) bySub[sub] = val;
+  }
+  return bySub;
+}
+
 function buildBacklogPayload(uid: string, entry: BacklogEntry, isCreate: boolean) {
-  const physics = clampInt(entry.bySub?.Physics, 0, 999, 0);
-  const physicalChem = clampInt(entry.bySub?.['Physical Chem'], 0, 999, 0);
-  const organicChem = clampInt(entry.bySub?.['Organic Chem'], 0, 999, 0);
-  const inorganicChem = clampInt(entry.bySub?.['Inorganic Chem'], 0, 999, 0);
-  const maths = clampInt(entry.bySub?.Maths, 0, 999, 0);
-  const total = physics + physicalChem + organicChem + inorganicChem + maths;
+  const bySub: Partial<Record<Subject, number>> = {};
+  for (const s of ALL_SUBJECTS) {
+    const val = clampInt(entry.bySub?.[s], 0, 999, 0);
+    if (val > 0) bySub[s] = val;
+  }
+  const physics = clampInt(bySub.Physics, 0, 999, 0);
+  const physicalChem = clampInt(bySub['Physical Chem'], 0, 999, 0);
+  const organicChem = clampInt(bySub['Organic Chem'], 0, 999, 0);
+  const inorganicChem = clampInt(bySub['Inorganic Chem'], 0, 999, 0);
+  const maths = clampInt(bySub.Maths, 0, 999, 0);
+  const total = clampInt(sumSubjectCounts(bySub), 0, 9990, 0);
 
   const base = {
     ownerId: uid,
     date: entry.date,
+    bySub,
     physics,
     physicalChem,
     organicChem,
@@ -373,15 +419,8 @@ export async function loadOrInitializeUserCloudState(
 
   const backlog: BacklogEntry[] = backlogSnap.docs
     .map((docSnap) => {
-      const d = docSnap.data();
-      const bySub: Record<Subject, number> = {
-        ...emptySubjectCounts(),
-        Physics: clampInt(d.physics, 0, 999, 0),
-        'Physical Chem': clampInt(d.physicalChem, 0, 999, 0),
-        'Organic Chem': clampInt(d.organicChem, 0, 999, 0),
-        'Inorganic Chem': clampInt(d.inorganicChem, 0, 999, 0),
-        Maths: clampInt(d.maths, 0, 999, 0),
-      };
+      const d = docSnap.data() as Record<string, unknown>;
+      const bySub = parseBacklogBySub(d);
       const note = clampStr(d.note, 500);
       return {
         date: sanitizeOptionalDate(d.date) || docSnap.id,
@@ -404,6 +443,8 @@ export async function loadOrInitializeUserCloudState(
 
   const lastSub = sanitizeOptionalSubject(profileData.lastSub);
   const lastCh = clampStr(profileData.lastCh, 120);
+  const resolvedStream = sanitizeStream(profileData.stream, profileData.examTarget);
+  const resolvedExamTarget = coerceExamForStream(resolvedStream, profileData.examTarget);
 
   const mergedState: AppState = {
     sample: 0,
@@ -422,6 +463,7 @@ export async function loadOrInitializeUserCloudState(
     rt: sanitizeTimeHHMM(profileData.reminderTime),
     prefs: {
       ...localState.prefs,
+      stream: resolvedStream,
       dailyGoal: clampInt(profileData.dailyGoal, 1, 100, DEFAULT_PREFS.dailyGoal),
       defaultSubject: sanitizeSubject(profileData.defaultSubject),
       backlogAutoPrompt:
@@ -432,7 +474,7 @@ export async function loadOrInitializeUserCloudState(
         typeof profileData.replaySound === 'boolean'
           ? profileData.replaySound
           : DEFAULT_PREFS.replaySound,
-      examTarget: sanitizeExamTarget(profileData.examTarget),
+      examTarget: resolvedExamTarget,
       examDate: sanitizeOptionalDate(profileData.examDate),
       theme: sanitizeTheme(profileData.theme),
       uiStyle: sanitizeUiStyle(profileData.uiStyle),
@@ -592,10 +634,12 @@ export async function syncProfilePrefsInCloud(
   prefs: AppState['prefs'],
 ): Promise<void> {
   const path = `users/${user.uid}`;
+  const stream = sanitizeStream(prefs.stream, prefs.examTarget);
   try {
     await updateDoc(doc(db, 'users', user.uid), {
       email: clampStr(user.email, 254),
       displayName: clampStr(user.displayName, 120),
+      stream,
       reminderTime: sanitizeTimeHHMM(rt),
       dailyGoal: clampInt(prefs.dailyGoal, 1, 100, DEFAULT_PREFS.dailyGoal),
       defaultSubject: sanitizeSubject(prefs.defaultSubject),
@@ -764,11 +808,13 @@ export async function fetchAllLearnersForDeveloper(
       if (d.updatedAt && typeof d.updatedAt.toMillis === 'function') {
         updatedAtMs = d.updatedAt.toMillis();
       }
+      const stream = sanitizeStream(d.stream, d.examTarget);
       return {
         uid: docSnap.id,
         email: clampStr(d.email, 254),
         displayName: clampStr(d.displayName, 120) || 'Unnamed Learner',
-        examTarget: sanitizeExamTarget(d.examTarget),
+        stream,
+        examTarget: coerceExamForStream(stream, d.examTarget),
         examDate: sanitizeOptionalDate(d.examDate),
         dailyGoal: clampInt(d.dailyGoal, 1, 100, DEFAULT_PREFS.dailyGoal),
         reminderTime: sanitizeTimeHHMM(d.reminderTime),
@@ -781,7 +827,7 @@ export async function fetchAllLearnersForDeveloper(
         conceptsDue: clampInt(d.conceptsDue, 0, 5000, 0),
         trapsTotal: clampInt(d.trapsTotal, 0, 5000, 0),
         trapsActive: clampInt(d.trapsActive, 0, 5000, 0),
-        backlogTotal: clampInt(d.backlogTotal, 0, 4995, 0),
+        backlogTotal: clampInt(d.backlogTotal, 0, 9990, 0),
         totalReviews: clampInt(d.totalReviews, 0, 100000, 0),
         activeDays: clampInt(d.activeDays, 0, 10000, 0),
         hasSummaryBackfilled: typeof d.conceptsTotal === 'number',
@@ -851,15 +897,8 @@ export async function fetchLearnerDetailForDeveloper(
 
   const backlog: BacklogEntry[] = backlogSnap.docs
     .map((docSnap) => {
-      const d = docSnap.data();
-      const bySub: Record<Subject, number> = {
-        ...emptySubjectCounts(),
-        Physics: clampInt(d.physics, 0, 999, 0),
-        'Physical Chem': clampInt(d.physicalChem, 0, 999, 0),
-        'Organic Chem': clampInt(d.organicChem, 0, 999, 0),
-        'Inorganic Chem': clampInt(d.inorganicChem, 0, 999, 0),
-        Maths: clampInt(d.maths, 0, 999, 0),
-      };
+      const d = docSnap.data() as Record<string, unknown>;
+      const bySub = parseBacklogBySub(d);
       const note = clampStr(d.note, 500);
       return {
         date: sanitizeOptionalDate(d.date) || docSnap.id,
@@ -914,11 +953,14 @@ function parseTimestampMs(val: unknown): number | null {
 }
 
 function parseAccessControlDoc(uid: string, d: Record<string, unknown>): AccessControlRecord {
+  const stream = sanitizeStream(d.stream, d.examTarget);
   return {
     uid,
     email: clampStr(d.email, 254),
     displayName: clampStr(d.displayName, 120) || 'Student',
-    examTarget: sanitizeExamTarget(d.examTarget),
+    stream,
+    examTarget: coerceExamForStream(stream, d.examTarget),
+    overrideVersion: clampInt(d.overrideVersion, 0, 10000, 0),
     note: clampStr(d.note, 500),
     status: sanitizeAccessStatus(d.status),
     blockReason: clampStr(d.blockReason, 300),
@@ -958,14 +1000,15 @@ export function subscribeToMyAccessControl(
 
 export async function submitAccessRequest(
   user: User,
-  payload: { displayName: string; examTarget: ExamTarget; note: string },
+  payload: { displayName: string; stream: StreamId; examTarget: ExamTarget; note: string },
 ): Promise<void> {
   const safeUid = sanitizeDocId(user.uid);
   const path = `accessControl/${safeUid}`;
   const ref = doc(db, 'accessControl', safeUid);
 
   const safeName = clampNonEmpty(payload.displayName || user.displayName, 'Student', 120);
-  const safeTarget = sanitizeExamTarget(payload.examTarget);
+  const safeStream = sanitizeStream(payload.stream, payload.examTarget);
+  const safeTarget = coerceExamForStream(safeStream, payload.examTarget);
   const safeNote = clampStr(payload.note, 500);
 
   try {
@@ -975,6 +1018,7 @@ export async function submitAccessRequest(
       if (existingData.status === 'rejected') {
         await updateDoc(ref, {
           displayName: safeName,
+          stream: safeStream,
           examTarget: safeTarget,
           note: safeNote,
           status: 'pending',
@@ -992,7 +1036,9 @@ export async function submitAccessRequest(
       uid: safeUid,
       email: clampStr(user.email, 254),
       displayName: safeName,
+      stream: safeStream,
       examTarget: safeTarget,
+      overrideVersion: 0,
       note: safeNote,
       status: 'pending',
       blockReason: '',
@@ -1029,11 +1075,14 @@ export async function fetchAllAccessControlsForDeveloper(
       const d = docSnap.data();
       const email = clampStr(d.email, 254);
       if (email.toLowerCase() === DEVELOPER_ADMIN_EMAIL) return;
+      const stream = sanitizeStream(d.stream, d.examTarget);
       byUid.set(docSnap.id, {
         uid: docSnap.id,
         email,
         displayName: clampStr(d.displayName, 120) || 'Legacy Learner',
-        examTarget: sanitizeExamTarget(d.examTarget),
+        stream,
+        examTarget: coerceExamForStream(stream, d.examTarget),
+        overrideVersion: 0,
         note: 'Existing account before approval gate',
         status: 'pending',
         blockReason: '',
@@ -1057,6 +1106,7 @@ export async function setUserAccessStatusByDeveloper(
     uid: string;
     email: string;
     displayName: string;
+    stream?: StreamId;
     examTarget: ExamTarget;
     note?: string;
   },
@@ -1068,6 +1118,8 @@ export async function setUserAccessStatusByDeveloper(
   const ref = doc(db, 'accessControl', safeUid);
   const safeReason = nextStatus === 'approved' ? '' : clampStr(blockReason, 300);
   const reviewedBy = clampStr(adminUser.email || adminUser.uid, 254);
+  const safeStream = sanitizeStream(target.stream, target.examTarget);
+  const safeTarget = coerceExamForStream(safeStream, target.examTarget);
 
   try {
     const snap = await getDoc(ref);
@@ -1083,7 +1135,9 @@ export async function setUserAccessStatusByDeveloper(
         uid: safeUid,
         email: clampStr(target.email, 254),
         displayName: clampNonEmpty(target.displayName, 'Student', 120),
-        examTarget: sanitizeExamTarget(target.examTarget),
+        stream: safeStream,
+        examTarget: safeTarget,
+        overrideVersion: 0,
         note: clampStr(target.note ?? '', 500),
         status: sanitizeAccessStatus(nextStatus),
         blockReason: safeReason,
@@ -1094,6 +1148,77 @@ export async function setUserAccessStatusByDeveloper(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function updateStudentStreamExamByDeveloper(
+  adminUser: User,
+  target: {
+    uid: string;
+    email: string;
+    displayName: string;
+    status: AccessStatus;
+    overrideVersion?: number;
+    note?: string;
+  },
+  nextStream: StreamId,
+  nextExamTarget: ExamTarget,
+): Promise<void> {
+  const safeUid = sanitizeDocId(target.uid);
+  const accessPath = `accessControl/${safeUid}`;
+  const accessRef = doc(db, 'accessControl', safeUid);
+  const userPath = `users/${safeUid}`;
+  const userRef = doc(db, 'users', safeUid);
+
+  const safeStream = sanitizeStream(nextStream, nextExamTarget);
+  const safeExam = coerceExamForStream(safeStream, nextExamTarget);
+  const nextDefaultSubject = getSubjectsForStream(safeStream)[0];
+  const reviewedBy = clampStr(adminUser.email || adminUser.uid, 254);
+
+  try {
+    const accessSnap = await getDoc(accessRef);
+    if (accessSnap.exists()) {
+      const currentVersion = clampInt(accessSnap.data().overrideVersion, 0, 9999, 0);
+      await updateDoc(accessRef, {
+        stream: safeStream,
+        examTarget: safeExam,
+        overrideVersion: currentVersion + 1,
+        reviewedBy,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await setDoc(accessRef, {
+        uid: safeUid,
+        email: clampStr(target.email, 254),
+        displayName: clampNonEmpty(target.displayName, 'Student', 120),
+        stream: safeStream,
+        examTarget: safeExam,
+        overrideVersion: 1,
+        note: clampStr(target.note ?? '', 500),
+        status: sanitizeAccessStatus(target.status),
+        blockReason: '',
+        reviewedBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, accessPath);
+  }
+
+  // Also propagate to /users/{uid} immediately if the student already has a profile doc
+  try {
+    const userSnap = await getDoc(userRef);
+    if (userSnap.exists()) {
+      await updateDoc(userRef, {
+        stream: safeStream,
+        examTarget: safeExam,
+        defaultSubject: nextDefaultSubject,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, userPath);
   }
 }
 
@@ -1212,3 +1337,523 @@ export async function deleteDeveloperMessageInCloud(messageId: string): Promise<
     handleFirestoreError(error, OperationType.DELETE, path);
   }
 }
+
+// ============================================================================
+// Developer Storage Monitor & Cleanup Helpers (Admin-Only)
+// ============================================================================
+
+/** Firebase Spark free tier provides 1 GiB (1,024 MiB) of Firestore document storage. */
+export const FIREBASE_FREE_STORAGE_BYTES = 1024 * 1024 * 1024;
+
+export interface UserStorageBreakdown {
+  profileBytes: number;
+  conceptsBytes: number;
+  conceptsCount: number;
+  mistakesBytes: number;
+  mistakesCount: number;
+  backlogBytes: number;
+  backlogCount: number;
+  activityBytes: number;
+  activityCount: number;
+  messagesBytes: number;
+  messagesCount: number;
+  accessBytes: number;
+  accessCount: number;
+}
+
+export interface UserStorageReport {
+  uid: string;
+  displayName: string;
+  email: string;
+  stream: StreamId;
+  examTarget: ExamTarget;
+  accessStatus: AccessStatus | 'none';
+  hasProfile: boolean;
+  totalBytes: number;
+  totalDocs: number;
+  breakdown: UserStorageBreakdown;
+}
+
+export interface FirestoreStorageSummary {
+  scannedAtMs: number;
+  freeTierBytes: number;
+  totalUsedBytes: number;
+  remainingBytes: number;
+  usedPercent: number;
+  totalDocs: number;
+  users: UserStorageReport[];
+  isTruncated: boolean;
+}
+
+const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
+
+function utf8ByteLength(str: string): number {
+  if (!str) return 0;
+  if (utf8Encoder) return utf8Encoder.encode(str).length;
+  return str.length * 2;
+}
+
+/**
+ * Estimates Firestore storage bytes for a single value following Google Cloud
+ * Firestore's documented storage size specification.
+ */
+function estimateFirestoreValueBytes(value: unknown): number {
+  if (value === null || value === undefined) return 1;
+  if (typeof value === 'boolean') return 1;
+  if (typeof value === 'number') return 8;
+  if (typeof value === 'string') return utf8ByteLength(value) + 1;
+  if (value instanceof Date) return 8;
+
+  if (Array.isArray(value)) {
+    let total = 0;
+    for (let i = 0; i < value.length; i += 1) {
+      total += estimateFirestoreValueBytes(value[i]);
+    }
+    return total;
+  }
+
+  if (typeof value === 'object') {
+    const obj = value as Record<string, unknown>;
+    // Firestore Timestamp
+    if (
+      typeof obj.toMillis === 'function' ||
+      (typeof obj.seconds === 'number' && typeof obj.nanoseconds === 'number')
+    ) {
+      return 8;
+    }
+    // Firestore GeoPoint
+    if (typeof obj.latitude === 'number' && typeof obj.longitude === 'number') {
+      return 16;
+    }
+    // Firestore DocumentReference
+    if (typeof obj.path === 'string' && typeof obj.id === 'string' && obj.firestore) {
+      return estimateDocNameBytes(obj.path);
+    }
+    // Plain map object
+    let total = 0;
+    for (const [k, v] of Object.entries(obj)) {
+      if (v === undefined) continue;
+      total += utf8ByteLength(k) + 1 + estimateFirestoreValueBytes(v);
+    }
+    return total;
+  }
+
+  return 0;
+}
+
+function estimateDocNameBytes(docPath: string): number {
+  const segments = docPath.split('/').filter(Boolean);
+  let total = 16;
+  for (const seg of segments) {
+    total += utf8ByteLength(seg) + 1;
+  }
+  return total;
+}
+
+export function estimateFirestoreDocBytes(
+  docPath: string,
+  data: Record<string, unknown>,
+): number {
+  return estimateDocNameBytes(docPath) + 32 + estimateFirestoreValueBytes(data);
+}
+
+export function formatBytesCompact(bytes: number): string {
+  const safe = Math.max(0, bytes);
+  if (safe >= 1024 * 1024) {
+    return `${(safe / (1024 * 1024)).toFixed(2)} MB`;
+  }
+  if (safe >= 1024) {
+    return `${(safe / 1024).toFixed(1)} KB`;
+  }
+  return `${Math.round(safe)} B`;
+}
+
+export function formatMegabytes(bytes: number, decimals = 2): string {
+  return `${(Math.max(0, bytes) / (1024 * 1024)).toFixed(decimals)} MB`;
+}
+
+function createEmptyStorageBreakdown(): UserStorageBreakdown {
+  return {
+    profileBytes: 0,
+    conceptsBytes: 0,
+    conceptsCount: 0,
+    mistakesBytes: 0,
+    mistakesCount: 0,
+    backlogBytes: 0,
+    backlogCount: 0,
+    activityBytes: 0,
+    activityCount: 0,
+    messagesBytes: 0,
+    messagesCount: 0,
+    accessBytes: 0,
+    accessCount: 0,
+  };
+}
+
+/**
+ * Admin-only on-demand scan of Firestore documents across /users (plus 4 study
+ * subcollections), /accessControl, and /developerMessages to compute per-user
+ * MB storage usage and remaining Firebase Spark free-tier capacity.
+ */
+export async function scanFirestoreStorageForDeveloper(
+  maxUsers = 150,
+): Promise<FirestoreStorageSummary> {
+  const safeMaxUsers = clampInt(maxUsers, 1, 300, 150);
+  const accessLimit = 250;
+  const messagesLimit = 300;
+  const subDocLimit = 400;
+
+  let isTruncated = false;
+
+  const [usersSnap, accessSnap, messagesSnap] = await Promise.all([
+    getDocs(query(collection(db, 'users'), limit(safeMaxUsers))).catch((error) =>
+      handleFirestoreError(error, OperationType.LIST, 'users'),
+    ),
+    getDocs(query(collection(db, 'accessControl'), limit(accessLimit))).catch((error) =>
+      handleFirestoreError(error, OperationType.LIST, 'accessControl'),
+    ),
+    getDocs(query(collection(db, 'developerMessages'), limit(messagesLimit))).catch((error) =>
+      handleFirestoreError(error, OperationType.LIST, 'developerMessages'),
+    ),
+  ]);
+
+  if (
+    usersSnap.size >= safeMaxUsers ||
+    accessSnap.size >= accessLimit ||
+    messagesSnap.size >= messagesLimit
+  ) {
+    isTruncated = true;
+  }
+
+  const reportMap = new Map<string, UserStorageReport>();
+
+  const ensureReport = (uid: string): UserStorageReport => {
+    let existing = reportMap.get(uid);
+    if (!existing) {
+      existing = {
+        uid,
+        displayName: 'Student',
+        email: '',
+        stream: DEFAULT_PREFS.stream,
+        examTarget: DEFAULT_PREFS.examTarget,
+        accessStatus: 'none',
+        hasProfile: false,
+        totalBytes: 0,
+        totalDocs: 0,
+        breakdown: createEmptyStorageBreakdown(),
+      };
+      reportMap.set(uid, existing);
+    }
+    return existing;
+  };
+
+  // 1. Access control records
+  accessSnap.docs.forEach((docSnap) => {
+    const data = docSnap.data() as Record<string, unknown>;
+    const rec = parseAccessControlDoc(docSnap.id, data);
+    const report = ensureReport(rec.uid);
+    const bytes = estimateFirestoreDocBytes(`accessControl/${docSnap.id}`, data);
+    report.displayName = rec.displayName || report.displayName;
+    report.email = rec.email || report.email;
+    report.stream = rec.stream;
+    report.examTarget = rec.examTarget;
+    report.accessStatus = rec.status;
+    report.breakdown.accessBytes += bytes;
+    report.breakdown.accessCount += 1;
+    report.totalBytes += bytes;
+    report.totalDocs += 1;
+  });
+
+  // 2. User profiles
+  const profileUids: string[] = [];
+  usersSnap.docs.forEach((docSnap) => {
+    const uid = docSnap.id;
+    const data = docSnap.data() as Record<string, unknown>;
+    const report = ensureReport(uid);
+    const bytes = estimateFirestoreDocBytes(`users/${uid}`, data);
+    const rawExam = sanitizeExamTarget(data.examTarget);
+    const rawStream = isValidStreamId(data.stream)
+      ? data.stream
+      : inferStreamFromExam(rawExam);
+    const displayName = clampStr(data.displayName, 120).trim();
+    const email = clampStr(data.email, 200).trim();
+
+    if (displayName) report.displayName = displayName;
+    if (email) report.email = email;
+    report.stream = rawStream;
+    report.examTarget = coerceExamForStream(rawStream, rawExam);
+    report.hasProfile = true;
+    report.breakdown.profileBytes += bytes;
+    report.totalBytes += bytes;
+    report.totalDocs += 1;
+    profileUids.push(uid);
+  });
+
+  // 3. Developer messages attributed to each sender
+  messagesSnap.docs.forEach((docSnap) => {
+    const data = docSnap.data() as Record<string, unknown>;
+    const msg = parseDeveloperMessageDoc(docSnap.id, data);
+    const uid = msg.ownerId || 'unknown';
+    const report = ensureReport(uid);
+    const bytes = estimateFirestoreDocBytes(`developerMessages/${docSnap.id}`, data);
+    if (report.displayName === 'Student' && msg.senderName) {
+      report.displayName = msg.senderName;
+    }
+    if (!report.email && msg.senderEmail) {
+      report.email = msg.senderEmail;
+    }
+    report.breakdown.messagesBytes += bytes;
+    report.breakdown.messagesCount += 1;
+    report.totalBytes += bytes;
+    report.totalDocs += 1;
+  });
+
+  // 4. Scan subcollections for every user with a profile (batched in groups of 6)
+  const batchSize = 6;
+  for (let i = 0; i < profileUids.length; i += batchSize) {
+    const slice = profileUids.slice(i, i + batchSize);
+    await Promise.all(
+      slice.map(async (uid) => {
+        const report = ensureReport(uid);
+        const [conceptsSnap, mistakesSnap, backlogSnap, activitySnap] = await Promise.all([
+          getDocs(
+            query(collection(db, 'users', uid, 'concepts'), limit(subDocLimit)),
+          ).catch((error) =>
+            handleFirestoreError(error, OperationType.LIST, `users/${uid}/concepts`),
+          ),
+          getDocs(
+            query(collection(db, 'users', uid, 'mistakes'), limit(subDocLimit)),
+          ).catch((error) =>
+            handleFirestoreError(error, OperationType.LIST, `users/${uid}/mistakes`),
+          ),
+          getDocs(
+            query(collection(db, 'users', uid, 'backlogLogs'), limit(subDocLimit)),
+          ).catch((error) =>
+            handleFirestoreError(error, OperationType.LIST, `users/${uid}/backlogLogs`),
+          ),
+          getDocs(
+            query(collection(db, 'users', uid, 'activityLogs'), limit(subDocLimit)),
+          ).catch((error) =>
+            handleFirestoreError(error, OperationType.LIST, `users/${uid}/activityLogs`),
+          ),
+        ]);
+
+        if (
+          conceptsSnap.size >= subDocLimit ||
+          mistakesSnap.size >= subDocLimit ||
+          backlogSnap.size >= subDocLimit ||
+          activitySnap.size >= subDocLimit
+        ) {
+          isTruncated = true;
+        }
+
+        conceptsSnap.docs.forEach((d) => {
+          const bytes = estimateFirestoreDocBytes(
+            `users/${uid}/concepts/${d.id}`,
+            d.data() as Record<string, unknown>,
+          );
+          report.breakdown.conceptsBytes += bytes;
+          report.breakdown.conceptsCount += 1;
+          report.totalBytes += bytes;
+          report.totalDocs += 1;
+        });
+
+        mistakesSnap.docs.forEach((d) => {
+          const bytes = estimateFirestoreDocBytes(
+            `users/${uid}/mistakes/${d.id}`,
+            d.data() as Record<string, unknown>,
+          );
+          report.breakdown.mistakesBytes += bytes;
+          report.breakdown.mistakesCount += 1;
+          report.totalBytes += bytes;
+          report.totalDocs += 1;
+        });
+
+        backlogSnap.docs.forEach((d) => {
+          const bytes = estimateFirestoreDocBytes(
+            `users/${uid}/backlogLogs/${d.id}`,
+            d.data() as Record<string, unknown>,
+          );
+          report.breakdown.backlogBytes += bytes;
+          report.breakdown.backlogCount += 1;
+          report.totalBytes += bytes;
+          report.totalDocs += 1;
+        });
+
+        activitySnap.docs.forEach((d) => {
+          const bytes = estimateFirestoreDocBytes(
+            `users/${uid}/activityLogs/${d.id}`,
+            d.data() as Record<string, unknown>,
+          );
+          report.breakdown.activityBytes += bytes;
+          report.breakdown.activityCount += 1;
+          report.totalBytes += bytes;
+          report.totalDocs += 1;
+        });
+      }),
+    );
+  }
+
+  const users = Array.from(reportMap.values()).sort(
+    (a, b) => b.totalBytes - a.totalBytes || b.totalDocs - a.totalDocs,
+  );
+
+  let totalUsedBytes = 0;
+  let totalDocs = 0;
+  users.forEach((u) => {
+    totalUsedBytes += u.totalBytes;
+    totalDocs += u.totalDocs;
+  });
+
+  const remainingBytes = Math.max(0, FIREBASE_FREE_STORAGE_BYTES - totalUsedBytes);
+  const usedPercent = Math.min(
+    100,
+    (totalUsedBytes / FIREBASE_FREE_STORAGE_BYTES) * 100,
+  );
+
+  return {
+    scannedAtMs: Date.now(),
+    freeTierBytes: FIREBASE_FREE_STORAGE_BYTES,
+    totalUsedBytes,
+    remainingBytes,
+    usedPercent,
+    totalDocs,
+    users,
+    isTruncated,
+  };
+}
+
+async function deleteSubcollectionInChunks(
+  uid: string,
+  subName: 'concepts' | 'mistakes' | 'backlogLogs' | 'activityLogs',
+): Promise<number> {
+  const safeUid = sanitizeDocId(uid);
+  const colPath = `users/${safeUid}/${subName}`;
+  let totalDeleted = 0;
+
+  while (true) {
+    let snap;
+    try {
+      snap = await getDocs(
+        query(collection(db, 'users', safeUid, subName), limit(350)),
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, colPath);
+    }
+    if (!snap || snap.empty) break;
+
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, colPath);
+    }
+    totalDeleted += snap.size;
+    if (snap.size < 350) break;
+  }
+
+  return totalDeleted;
+}
+
+/**
+ * Admin-only: Deletes a user's study subcollections (concepts, mistakes,
+ * backlogLogs, activityLogs) and profile document (/users/{uid}) to free
+ * Firestore storage. Preserves their /accessControl status.
+ */
+export async function deleteUserStudyDataByDeveloper(
+  targetUid: string,
+): Promise<{ deletedDocs: number }> {
+  const safeUid = sanitizeDocId(targetUid);
+  let deletedDocs = 0;
+
+  deletedDocs += await deleteSubcollectionInChunks(safeUid, 'concepts');
+  deletedDocs += await deleteSubcollectionInChunks(safeUid, 'mistakes');
+  deletedDocs += await deleteSubcollectionInChunks(safeUid, 'backlogLogs');
+  deletedDocs += await deleteSubcollectionInChunks(safeUid, 'activityLogs');
+
+  const userRef = doc(db, 'users', safeUid);
+  try {
+    const snap = await getDoc(userRef);
+    if (snap.exists()) {
+      await deleteDoc(userRef);
+      deletedDocs += 1;
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `users/${safeUid}`);
+  }
+
+  return { deletedDocs };
+}
+
+/**
+ * Admin-only: Deletes all /developerMessages created by a specific user.
+ */
+export async function deleteUserMessagesByDeveloper(
+  targetUid: string,
+): Promise<{ deletedDocs: number }> {
+  const safeUid = sanitizeDocId(targetUid);
+  let deletedDocs = 0;
+
+  while (true) {
+    let snap;
+    try {
+      snap = await getDocs(
+        query(
+          collection(db, 'developerMessages'),
+          where('ownerId', '==', safeUid),
+          limit(350),
+        ),
+      );
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'developerMessages');
+    }
+    if (!snap || snap.empty) break;
+
+    const batch = writeBatch(db);
+    snap.docs.forEach((d) => batch.delete(d.ref));
+    try {
+      await batch.commit();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, 'developerMessages');
+    }
+    deletedDocs += snap.size;
+    if (snap.size < 350) break;
+  }
+
+  return { deletedDocs };
+}
+
+/**
+ * Admin-only: Deletes all study data, developer messages, and optionally the
+ * /accessControl record for a given user.
+ */
+export async function deleteAllUserDataByDeveloper(
+  targetUid: string,
+  includeAccessRecord = false,
+): Promise<{ deletedDocs: number }> {
+  const safeUid = sanitizeDocId(targetUid);
+  let deletedDocs = 0;
+
+  const studyRes = await deleteUserStudyDataByDeveloper(safeUid);
+  deletedDocs += studyRes.deletedDocs;
+
+  const msgRes = await deleteUserMessagesByDeveloper(safeUid);
+  deletedDocs += msgRes.deletedDocs;
+
+  if (includeAccessRecord) {
+    const accessRef = doc(db, 'accessControl', safeUid);
+    try {
+      const snap = await getDoc(accessRef);
+      if (snap.exists()) {
+        await deleteDoc(accessRef);
+        deletedDocs += 1;
+      }
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, `accessControl/${safeUid}`);
+    }
+  }
+
+  return { deletedDocs };
+}
+

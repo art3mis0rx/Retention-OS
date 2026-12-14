@@ -57,7 +57,7 @@ export function PWAInstallButton({ variant = 'footer' }: PWAInstallButtonProps) 
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-2.5 text-slate-900 dark:text-white">
                 <Smartphone className="w-5 h-5 ui-accent-text shrink-0" />
-                <h2 className="text-lg font-extrabold">Install JEE Recall OS</h2>
+                <h2 className="text-lg font-extrabold">Install Recall OS</h2>
               </div>
               <button
                 type="button"

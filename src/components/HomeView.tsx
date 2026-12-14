@@ -11,6 +11,7 @@ import {
   retentionStateText,
   todayISO,
 } from '../utils/scheduler';
+import { formatExamLabel, getStreamConfig } from '../utils/streams';
 import { RetentionRing } from './RetentionRing';
 import { StudyIntensityHeatmap } from './StudyIntensityHeatmap';
 import { WeeklyProgressChart } from './WeeklyProgressChart';
@@ -99,16 +100,15 @@ export function HomeView({
               <RetentionRing percent={brain} size={116} strokeWidth={10} isDark={isDark} />
               <div className="flex-1 min-w-0">
                 <p className="text-xs font-semibold tracking-wide text-slate-600 dark:text-slate-300 tabular-nums">
-                  Brain Retention · Estimated
-                  {examDaysLeft !== null && examDaysLeft >= 0 && (
-                    <>
-                      {' · '}
-                      <span className="ui-accent-text font-bold">
-                        {state.prefs.examTarget}{' '}
-                        {examDaysLeft === 0 ? 'today' : `in ${examDaysLeft}d`}
-                      </span>
-                    </>
-                  )}
+                  Brain Retention · {getStreamConfig(state.prefs.stream).shortLabel} ·{' '}
+                  <span className="ui-accent-text font-bold">
+                    {formatExamLabel(state.prefs.examTarget)}
+                    {examDaysLeft !== null && examDaysLeft >= 0
+                      ? examDaysLeft === 0
+                        ? ' today'
+                        : ` in ${examDaysLeft}d`
+                      : ''}
+                  </span>
                 </p>
                 <h1 className="mt-1.5 text-xl sm:text-2xl font-extrabold text-slate-900 dark:text-white leading-snug text-balance">
                   {statusMessage}
@@ -250,6 +250,7 @@ export function HomeView({
           {/* 1-3-7-21 Concept Completion Success Rate by Subject (Recharts) */}
           <SubjectSuccessChart
             concepts={state.c}
+            stream={state.prefs.stream}
             isDark={isDark}
             onOpenCapture={onOpenCapture}
           />

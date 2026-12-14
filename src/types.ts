@@ -1,16 +1,67 @@
+export type StreamId =
+  | 'science-pcm'
+  | 'science-pcb'
+  | 'science-pcmb'
+  | 'commerce'
+  | 'humanities'
+  | 'general';
+
 export type Subject =
   | 'Physics'
   | 'Physical Chem'
   | 'Organic Chem'
   | 'Inorganic Chem'
-  | 'Maths';
+  | 'Chemistry'
+  | 'Maths'
+  | 'Biology'
+  | 'Accountancy'
+  | 'Economics'
+  | 'Business Studies'
+  | 'Commercial Law'
+  | 'Applied Maths'
+  | 'History'
+  | 'Political Science'
+  | 'Geography'
+  | 'English'
+  | 'Quantitative Aptitude'
+  | 'Logical Reasoning'
+  | 'Verbal & English'
+  | 'General Awareness'
+  | 'Core Domain';
+
+export type ExamTarget =
+  | 'JEE Main'
+  | 'JEE Advanced'
+  | 'Both'
+  | 'BITSAT / Engineering'
+  | 'NEET UG'
+  | 'IAT / IISER'
+  | 'CA Foundation'
+  | 'CA Intermediate'
+  | 'CS / CMA'
+  | 'IPM / BBA'
+  | 'CLAT / Law'
+  | 'CUET (Science)'
+  | 'CUET (Biology)'
+  | 'CUET (Commerce)'
+  | 'CUET (Humanities)'
+  | 'UPSC / Civil Services'
+  | 'NDA / Defence'
+  | 'SSC / Banking'
+  | 'CAT / MBA'
+  | 'Class 11 Finals'
+  | 'Class 12 Boards'
+  | 'Other Exam';
 
 export type MistakeCategory =
   | 'Formula forgotten'
   | 'Sign / unit trap'
   | 'Calculation slip'
   | 'Misread question'
-  | 'No derivation clarity';
+  | 'No derivation clarity'
+  | 'Rule / section forgotten'
+  | 'Format / journal trap'
+  | 'Concept / date mix-up';
 
 export type Severity = 'HIGH' | 'MED' | 'FIXED';
 
@@ -31,7 +82,9 @@ export interface AccessControlRecord {
   uid: string;
   email: string;
   displayName: string;
+  stream: StreamId;
   examTarget: ExamTarget;
+  overrideVersion: number;
   note: string;
   status: AccessStatus;
   blockReason: string;
@@ -57,7 +110,6 @@ export interface DeveloperMessageRecord {
   updatedAtMs: number | null;
 }
 
-export type ExamTarget = 'JEE Main' | 'JEE Advanced' | 'Both';
 export type ThemeMode = 'light' | 'dark';
 export type UiStyle = 'liquid-glass' | 'material-you';
 export type MaterialSeedId = 'indigo' | 'sage' | 'terracotta' | 'ocean' | 'plum';
@@ -90,6 +142,7 @@ export interface GlassConfig {
 
 export interface UserPreferences {
   dailyGoal: number;
+  stream: StreamId;
   defaultSubject: Subject;
   backlogAutoPrompt: boolean;
   replaySound: boolean;
@@ -129,7 +182,7 @@ export interface Mistake {
 
 export interface BacklogEntry {
   date: string; // YYYY-MM-DD
-  bySub: Record<Subject, number>;
+  bySub: Partial<Record<Subject, number>>;
   total: number;
   note?: string;
 }

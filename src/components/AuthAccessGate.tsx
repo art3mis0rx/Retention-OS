@@ -4,6 +4,7 @@ import {
   Ban,
   Clock,
   Flame,
+  GraduationCap,
   LogOut,
   Moon,
   Send,
@@ -11,9 +12,17 @@ import {
   Sun,
   UserPlus,
 } from 'lucide-react';
-import type { AccessControlRecord, ExamTarget } from '../types';
+import type { AccessControlRecord, ExamTarget, StreamId } from '../types';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { submitAccessRequest } from '../utils/firestoreSync';
+import {
+  ALL_STREAMS,
+  coerceExamForStream,
+  formatExamLabel,
+  getBrandPrefix,
+  getExamsForStream,
+  getStreamConfig,
+} from '../utils/streams';
 
 interface AuthAccessGateProps {
   authReady: boolean;
@@ -29,8 +38,6 @@ interface AuthAccessGateProps {
   onToast: (msg: string) => void;
 }
 
-const EXAM_TARGETS: ExamTarget[] = ['JEE Main', 'JEE Advanced', 'Both'];
-
 export function AuthAccessGate({
   authReady,
   googleUser,
@@ -45,13 +52,28 @@ export function AuthAccessGate({
   onToast,
 }: AuthAccessGateProps) {
   const [displayName, setDisplayName] = useState(
-    () => googleUser?.displayName || '',
+    () => accessRecord?.displayName || googleUser?.displayName || '',
   );
-  const [examTarget, setExamTarget] = useState<ExamTarget>(
-    () => accessRecord?.examTarget || 'JEE Main',
+  const [stream, setStream] = useState<StreamId>(
+    () => accessRecord?.stream || 'science-pcm',
+  );
+  const [examTarget, setExamTarget] = useState<ExamTarget>(() =>
+    coerceExamForStream(
+      accessRecord?.stream || 'science-pcm',
+      accessRecord?.examTarget || 'JEE Main',
+    ),
   );
   const [note, setNote] = useState(() => accessRecord?.note || '');
   const [submitting, setSubmitting] = useState(false);
+
+  const streamConfig = getStreamConfig(stream);
+  const streamExams = getExamsForStream(stream);
+  const brandPrefix = googleUser ? getBrandPrefix(stream, examTarget) : '';
+
+  const handleStreamChange = (nextStream: StreamId) => {
+    setStream(nextStream);
+    setExamTarget((prev) => coerceExamForStream(nextStream, prev));
+  };
 
   const handleRequestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,7 +82,8 @@ export function AuthAccessGate({
     try {
       await submitAccessRequest(googleUser, {
         displayName: displayName.trim() || googleUser.displayName || 'Student',
-        examTarget,
+        stream,
+        examTarget: coerceExamForStream(stream, examTarget),
         note: note.trim(),
       });
       onToast('Join request sent to developer');
@@ -88,14 +111,14 @@ export function AuthAccessGate({
         )}
       </button>
 
-      <div className="w-full max-w-md liquid-glass-strong p-6 sm:p-8 space-y-6">
+      <div className="w-full max-w-lg liquid-glass-strong p-6 sm:p-8 space-y-6">
         {/* Brand Header */}
         <div className="text-center space-y-2">
           <div className="w-12 h-12 mx-auto rounded-2xl liquid-glass-inset flex items-center justify-center">
             <Flame className="w-6 h-6 text-amber-600 dark:text-amber-400" />
           </div>
           <h1 className="text-2xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-            JEE{' '}
+            {brandPrefix ? `${brandPrefix} ` : ''}
             <span
               className={
                 isMaterialYou
@@ -123,7 +146,7 @@ export function AuthAccessGate({
           /* Step 1: Mandatory Sign in with Google */
           <div className="space-y-5">
             <div className="rounded-xl liquid-glass-inset p-4 text-xs text-slate-600 dark:text-slate-300 leading-relaxed text-center">
-              Sign in with your Google account to sync your JEE recall vault, submit a join request if you are a new student, and unlock Google Calendar reminders.
+              Built for Science (JEE, NEET), Commerce (CA, CS, IPM), Humanities (CLAT, CUET, UPSC), and Class 11 &amp; 12 Board students. Sign in with Google to sync your recall vault or request access.
             </div>
 
             <div className="flex justify-center">
@@ -146,7 +169,7 @@ export function AuthAccessGate({
                 Access Blocked
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Your account ({googleUser.email}) has been blocked by the developer from accessing JEE Recall OS.
+                Your account ({googleUser.email}) has been blocked by the developer from accessing Recall OS.
               </p>
               {accessRecord.blockReason && (
                 <p className="text-xs font-medium text-rose-700 dark:text-rose-300 rounded-lg bg-rose-500/10 px-3 py-2">
@@ -175,8 +198,19 @@ export function AuthAccessGate({
                 Waiting for Approval
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Your request to join as <strong className="text-slate-900 dark:text-white">{accessRecord.displayName}</strong> ({googleUser.email}) has been sent to the developer. As soon as they approve you, this page will open automatically.
+                Your request to join as{' '}
+                <strong className="text-slate-900 dark:text-white">
+                  {accessRecord.displayName}
+                </strong>{' '}
+                ({googleUser.email}) has been sent to the developer. As soon as they approve you, this page will open automatically.
               </p>
+              <div className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-500/10 px-3 py-1.5 text-[11px] font-bold ui-accent-text">
+                <GraduationCap className="w-3.5 h-3.5 shrink-0" />
+                <span>
+                  {getStreamConfig(accessRecord.stream).label} ·{' '}
+                  {formatExamLabel(accessRecord.examTarget)}
+                </span>
+              </div>
               {accessRecord.note && (
                 <p className="text-[11px] text-slate-500 dark:text-slate-400 italic">
                   &ldquo;{accessRecord.note}&rdquo;
@@ -217,7 +251,7 @@ export function AuthAccessGate({
                     Request access to join
                   </p>
                   <p className="mt-0.5 leading-relaxed">
-                    Signed in as <span className="font-semibold">{googleUser.email}</span>. Introduce yourself so the developer can approve your account.
+                    Signed in as <span className="font-semibold">{googleUser.email}</span>. Choose your stream &amp; target exam so Recall OS tailors your subjects, drills, and formula guide.
                   </p>
                 </div>
               </div>
@@ -238,24 +272,60 @@ export function AuthAccessGate({
               />
             </div>
 
+            {/* Stream Selector */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="gate-stream-select"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+              >
+                Your stream
+              </label>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 p-1 ui-segmented" role="radiogroup" aria-label="Academic stream">
+                {ALL_STREAMS.map((id) => {
+                  const cfg = getStreamConfig(id);
+                  const active = stream === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-active={active}
+                      onClick={() => handleStreamChange(id)}
+                      className="min-h-[36px] px-2 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+                    >
+                      {cfg.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {streamConfig.description}
+              </p>
+            </div>
+
+            {/* Stream-filtered Exam Target Selector */}
             <div className="space-y-1.5">
               <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
-                Target exam
+                Target exam <span className="font-normal text-slate-500">({streamConfig.shortLabel} &amp; Boards)</span>
               </label>
-              <div className="grid grid-cols-3 gap-1.5 p-1 ui-segmented" role="radiogroup">
-                {EXAM_TARGETS.map((target) => (
-                  <button
-                    key={target}
-                    type="button"
-                    role="radio"
-                    aria-checked={examTarget === target}
-                    data-active={examTarget === target}
-                    onClick={() => setExamTarget(target)}
-                    className="min-h-[36px] px-2 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
-                  >
-                    {target}
-                  </button>
-                ))}
+              <div className="flex flex-wrap gap-1.5 p-1 ui-segmented" role="radiogroup" aria-label="Target exam">
+                {streamExams.map((target) => {
+                  const active = examTarget === target;
+                  return (
+                    <button
+                      key={target}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-active={active}
+                      onClick={() => setExamTarget(target)}
+                      className="min-h-[34px] px-2.5 py-1 text-xs ui-segment whitespace-nowrap cursor-pointer"
+                    >
+                      {formatExamLabel(target)}
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
@@ -264,12 +334,12 @@ export function AuthAccessGate({
                 Short note for the developer <span className="font-normal text-slate-500">(batch, class, or referral)</span>
               </label>
               <textarea
-                rows={3}
+                rows={2}
                 maxLength={500}
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
-                placeholder="Hi, I'm preparing for JEE 2027 from Class 12..."
-                className="w-full px-3.5 py-2.5 text-sm ui-input resize-none"
+                placeholder={streamConfig.sampleNotePlaceholder}
+                className="w-full px-3.5 py-2 text-sm ui-input resize-none"
               />
             </div>
 

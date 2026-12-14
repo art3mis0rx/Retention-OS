@@ -54,6 +54,13 @@ import {
   todayISO,
   uid,
 } from './utils/scheduler';
+import {
+  coerceExamForStream,
+  formatExamLabel,
+  getBrandPrefix,
+  getStreamConfig,
+  getSubjectsForStream,
+} from './utils/streams';
 import { HomeView } from './components/HomeView';
 import { ReviewSessionView } from './components/ReviewSessionView';
 import { VaultView, type VaultTab } from './components/VaultView';
@@ -162,6 +169,7 @@ export default function App() {
   const buildSyncedPrefsKey = (rt: string, prefs: UserPreferences) =>
     JSON.stringify({
       rt,
+      stream: prefs.stream,
       dailyGoal: prefs.dailyGoal,
       defaultSubject: prefs.defaultSubject,
       backlogAutoPrompt: prefs.backlogAutoPrompt,
@@ -263,11 +271,32 @@ export default function App() {
     void loadOrInitializeUserCloudState(googleUser, stateRef.current)
       .then(({ state: cloudState, migratedLocal }) => {
         if (cancelled) return;
+        let nextCloudState = cloudState;
+
+        // If this is a brand-new user migrating local defaults and their access record already has chosen stream/exam, apply it
+        if (migratedLocal && accessRecord?.stream) {
+          const targetStream = accessRecord.stream;
+          const targetExam = coerceExamForStream(targetStream, accessRecord.examTarget);
+          const streamSubs = getSubjectsForStream(targetStream);
+          const nextDefaultSub = streamSubs.includes(cloudState.prefs.defaultSubject)
+            ? cloudState.prefs.defaultSubject
+            : streamSubs[0];
+          nextCloudState = {
+            ...cloudState,
+            prefs: {
+              ...cloudState.prefs,
+              stream: targetStream,
+              examTarget: targetExam,
+              defaultSubject: nextDefaultSub,
+            },
+          };
+        }
+
         lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(
-          cloudState.rt,
-          cloudState.prefs,
+          nextCloudState.rt,
+          nextCloudState.prefs,
         );
-        setState(cloudState);
+        setState(nextCloudState);
         setCloudHydratedUid(uidToLoad);
         showToast(
           migratedLocal
@@ -284,7 +313,70 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [hasAppAccess, googleUser, handleCloudError, showToast]);
+  }, [hasAppAccess, googleUser, accessRecord, handleCloudError, showToast]);
+
+  // Apply live developer stream/exam overrides whenever overrideVersion advances
+  useEffect(() => {
+    if (
+      !hasAppAccess ||
+      !googleUser?.uid ||
+      isDevAdmin ||
+      !accessRecord ||
+      accessRecord.status !== 'approved' ||
+      cloudHydratedUid !== googleUser.uid
+    ) {
+      return;
+    }
+
+    const incomingVersion = accessRecord.overrideVersion || 0;
+    if (incomingVersion <= 0) return;
+
+    const versionKey = `recall_override_v_${googleUser.uid}`;
+    let appliedVersion = 0;
+    try {
+      appliedVersion = Number(window.localStorage.getItem(versionKey) || '0') || 0;
+    } catch {
+      appliedVersion = 0;
+    }
+
+    if (incomingVersion <= appliedVersion) return;
+
+    const targetStream = accessRecord.stream;
+    const targetExam = coerceExamForStream(targetStream, accessRecord.examTarget);
+    const streamSubs = getSubjectsForStream(targetStream);
+
+    try {
+      window.localStorage.setItem(versionKey, String(incomingVersion));
+    } catch {
+      // Ignore storage write failure
+    }
+
+    setState((prev) => {
+      const nextDefaultSub = streamSubs.includes(prev.prefs.defaultSubject)
+        ? prev.prefs.defaultSubject
+        : streamSubs[0];
+      return {
+        ...prev,
+        prefs: {
+          ...prev.prefs,
+          stream: targetStream,
+          examTarget: targetExam,
+          defaultSubject: nextDefaultSub,
+        },
+      };
+    });
+
+    showToast(
+      `Developer updated your track to ${getStreamConfig(targetStream).shortLabel} · ${formatExamLabel(targetExam)}`,
+    );
+  }, [
+    hasAppAccess,
+    googleUser?.uid,
+    isDevAdmin,
+    accessRecord,
+    cloudHydratedUid,
+    showToast,
+  ]);
 
   // Debounced sync of user preferences & reminder time (skips local-only lab sliders and no-op renders)
   const syncedPrefsKey = buildSyncedPrefsKey(state.rt, state.prefs);
@@ -893,14 +985,19 @@ export default function App() {
   };
 
   const handleSaveQuizTrap = (q: QuizQuestion) => {
+    const streamSubjects = getSubjectsForStream(state.prefs.stream);
     const matchedSubject =
-      SUBJECTS.find((s) => s.toLowerCase() === q.subject.toLowerCase()) || 'Physics';
+      streamSubjects.find((s) => s.toLowerCase() === q.subject.toLowerCase()) ||
+      SUBJECTS.find((s) => s.toLowerCase() === q.subject.toLowerCase()) ||
+      state.prefs.defaultSubject ||
+      streamSubjects[0];
+    const streamMistakeCats = getStreamConfig(state.prefs.stream).mistakeCategories;
     const newTrap: Mistake = {
       id: uid(),
       sub: matchedSubject,
       ch: q.chapter || 'General',
       cn: '',
-      cat: 'Sign / unit trap',
+      cat: streamMistakeCats[0] || 'Sign / unit trap',
       what: q.trap,
       rule: q.sol,
       sev: 'HIGH',
@@ -935,7 +1032,7 @@ export default function App() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `jee-recall-${todayISO()}.json`;
+    a.download = `recall-os-${todayISO()}.json`;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     showToast('Backup downloaded');
@@ -949,7 +1046,7 @@ export default function App() {
   };
 
   // Backlog handlers
-  const handleSaveBacklog = (bySub: Record<Subject, number>, note: string) => {
+  const handleSaveBacklog = (bySub: Partial<Record<Subject, number>>, note: string) => {
     const today = todayISO();
     const total = sumSubjectCounts(bySub);
     const entry: BacklogEntry = {
@@ -990,17 +1087,18 @@ export default function App() {
 
   const handleQuickAdjustBacklog = (subject: Subject, delta: number) => {
     const today = todayISO();
+    const streamSubjects = getSubjectsForStream(state.prefs.stream);
     const sorted = [...state.bl].sort((a, b) => a.date.localeCompare(b.date));
     const todayEntry = sorted.find((e) => e.date === today);
     const latestEntry = sorted.length > 0 ? sorted[sorted.length - 1] : null;
     const base = todayEntry
-      ? { ...emptySubjectCounts(), ...todayEntry.bySub }
+      ? { ...emptySubjectCounts(streamSubjects), ...todayEntry.bySub }
       : latestEntry
-        ? { ...emptySubjectCounts(), ...latestEntry.bySub }
-        : emptySubjectCounts();
+        ? { ...emptySubjectCounts(streamSubjects), ...latestEntry.bySub }
+        : emptySubjectCounts(streamSubjects);
 
     const nextVal = Math.max(0, Math.min(999, (base[subject] || 0) + delta));
-    const nextBySub = { ...base, [subject]: nextVal };
+    const nextBySub: Partial<Record<Subject, number>> = { ...base, [subject]: nextVal };
     const total = sumSubjectCounts(nextBySub);
     const updatedEntry: BacklogEntry = {
       date: today,
@@ -1076,12 +1174,25 @@ export default function App() {
   };
 
   const handleLoadSample = () => {
-    const seedState = createSeedState();
+    const seed = createSeedState(state.prefs.stream, state.prefs.examTarget);
+    const seedState: AppState = {
+      ...seed,
+      prefs: {
+        ...seed.prefs,
+        theme: state.prefs.theme,
+        uiStyle: state.prefs.uiStyle,
+        glass: state.prefs.glass,
+        materialYou: state.prefs.materialYou,
+      },
+    };
     lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(seedState.rt, seedState.prefs);
     setState(seedState);
     runCloudWrite((user) => clearAndReplaceCloudState(user, seedState));
-    showToast('Sample data restored');
+    showToast(`Sample ${getStreamConfig(state.prefs.stream).shortLabel} pack loaded`);
   };
+
+  const streamConfig = getStreamConfig(state.prefs.stream);
+  const brandPrefix = getBrandPrefix(state.prefs.stream, state.prefs.examTarget);
 
   return (
     <div className="min-h-dvh flex flex-col md:flex-row relative overflow-x-hidden text-slate-900 dark:text-slate-100">
@@ -1150,7 +1261,7 @@ export default function App() {
             onClick={() => navigate('home')}
             className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap cursor-pointer"
           >
-            JEE{' '}
+            {brandPrefix}{' '}
             <span
               className={
                 isMaterialYou
@@ -1161,6 +1272,9 @@ export default function App() {
               Recall OS
             </span>
           </button>
+          <p className="mt-0.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+            {streamConfig.shortLabel} · {formatExamLabel(state.prefs.examTarget)}
+          </p>
         </div>
 
         <button
@@ -1180,6 +1294,8 @@ export default function App() {
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const isActive = !reviewSession && view === item.id;
+            const itemLabel =
+              item.id === 'formulas' ? streamConfig.referenceNavLabel : item.label;
             return (
               <button
                 key={item.id}
@@ -1204,7 +1320,7 @@ export default function App() {
                       : 'text-slate-500 dark:text-slate-400'
                   }`}
                 />
-                <span>{item.label}</span>
+                <span>{itemLabel}</span>
               </button>
             );
           })}
@@ -1318,7 +1434,7 @@ export default function App() {
               onClick={() => navigate('home')}
               className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
-              JEE{' '}
+              {brandPrefix}{' '}
               <span
                 className={
                   isMaterialYou
@@ -1367,18 +1483,23 @@ export default function App() {
         >
           <aside className="w-72 h-full liquid-glass-strong p-5 flex flex-col">
             <div className="flex items-center justify-between mb-6">
-              <span className="text-lg font-extrabold text-slate-900 dark:text-white">
-                JEE{' '}
-                <span
-                  className={
-                    isMaterialYou
-                      ? 'm3-accent-text'
-                      : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 dark:from-indigo-400 dark:via-violet-400 dark:to-fuchsia-400 bg-clip-text text-transparent'
-                  }
-                >
-                  Recall OS
+              <div>
+                <span className="text-lg font-extrabold text-slate-900 dark:text-white">
+                  {brandPrefix}{' '}
+                  <span
+                    className={
+                      isMaterialYou
+                        ? 'm3-accent-text'
+                        : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 dark:from-indigo-400 dark:via-violet-400 dark:to-fuchsia-400 bg-clip-text text-transparent'
+                    }
+                  >
+                    Recall OS
+                  </span>
                 </span>
-              </span>
+                <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                  {streamConfig.shortLabel} · {formatExamLabel(state.prefs.examTarget)}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => setDrawerOpen(false)}
@@ -1393,6 +1514,8 @@ export default function App() {
               {NAV_ITEMS.map((item) => {
                 const Icon = item.icon;
                 const isActive = !reviewSession && view === item.id;
+                const itemLabel =
+                  item.id === 'formulas' ? streamConfig.referenceNavLabel : item.label;
                 return (
                   <button
                     key={item.id}
@@ -1409,7 +1532,7 @@ export default function App() {
                     }`}
                   >
                     <Icon className="w-5 h-5 shrink-0" />
-                    <span>{item.label}</span>
+                    <span>{itemLabel}</span>
                   </button>
                 );
               })}
@@ -1542,6 +1665,7 @@ export default function App() {
           ) : view === 'vault' ? (
             <VaultView
               concepts={state.c}
+              stream={state.prefs.stream}
               isDark={isDark}
               activeTab={vaultTab}
               onTabChange={setVaultTab}
@@ -1563,6 +1687,7 @@ export default function App() {
           ) : view === 'backlog' ? (
             <BacklogView
               entries={state.bl}
+              stream={state.prefs.stream}
               isDark={isDark}
               onOpenCheckin={() =>
                 setActiveModal({ type: 'backlog', isDailyAuto: false })
@@ -1575,6 +1700,9 @@ export default function App() {
               concepts={state.c}
               mistakes={state.m}
               deck={drillSession}
+              stream={state.prefs.stream}
+              examTarget={state.prefs.examTarget}
+              userUid={googleUser.uid}
               onStartDeck={startDrillDeck}
               onRevealDeckCard={revealDrillCard}
               onGradeDeckCard={gradeDrillCard}
@@ -1584,9 +1712,10 @@ export default function App() {
                 setView(backTo);
               }}
               onSaveQuizTrap={handleSaveQuizTrap}
+              onOpenSettings={() => navigate('settings')}
             />
           ) : view === 'formulas' ? (
-            <FormulaGuideView onToast={showToast} />
+            <FormulaGuideView stream={state.prefs.stream} onToast={showToast} />
           ) : view === 'developer' ? (
             <DeveloperView googleUser={googleUser} onToast={showToast} />
           ) : view === 'settings' ? (
@@ -1617,7 +1746,11 @@ export default function App() {
               onToast={showToast}
             />
           ) : (
-            <PlaybookView isDark={isDark} onToast={showToast} />
+            <PlaybookView
+              examTarget={state.prefs.examTarget}
+              isDark={isDark}
+              onToast={showToast}
+            />
           )}
         </main>
 
@@ -1626,7 +1759,7 @@ export default function App() {
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-600 dark:text-slate-300">
             <span className="inline-flex items-center gap-1.5 font-medium">
               <Flame className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              JEE Recall OS · 1-3-7-21 Active Recall Scheduler
+              {brandPrefix} Recall OS · 1-3-7-21 Active Recall Scheduler
             </span>
             <div className="flex items-center gap-5">
               <PWAInstallButton variant="footer" />
@@ -1656,6 +1789,7 @@ export default function App() {
       {/* Active Modals */}
       {activeModal?.type === 'capture' && (
         <CaptureConceptModal
+          stream={state.prefs.stream}
           defaultSubject={state.st.lastSub || state.prefs.defaultSubject}
           defaultChapter={state.st.lastCh || ''}
           onOpenFormulaGuide={() => {
@@ -1684,6 +1818,7 @@ export default function App() {
 
       {activeModal?.type === 'trap' && (
         <LogTrapModal
+          stream={state.prefs.stream}
           prefill={activeModal.prefill}
           defaultSubject={state.prefs.defaultSubject}
           onClose={() => setActiveModal(null)}
@@ -1702,7 +1837,7 @@ export default function App() {
                 sub: activeModal.concept.sub,
                 ch: activeModal.concept.ch,
                 cn: activeModal.concept.t,
-                cat: 'Formula forgotten',
+                cat: streamConfig.mistakeCategories[0] || 'Formula forgotten',
               },
             })
           }
@@ -1713,6 +1848,7 @@ export default function App() {
       {activeModal?.type === 'backlog' && (
         <BacklogCheckinModal
           entries={state.bl}
+          stream={state.prefs.stream}
           isDailyAuto={activeModal.isDailyAuto}
           onSave={handleSaveBacklog}
           onSkip={

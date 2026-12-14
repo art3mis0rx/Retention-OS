@@ -3,7 +3,12 @@ import type { User } from 'firebase/auth';
 import {
   Bell,
   Calendar,
+  CheckCircle2,
   Download,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  KeyRound,
   LogOut,
   Minus,
   Moon,
@@ -16,7 +21,7 @@ import {
   Upload,
   Volume2,
 } from 'lucide-react';
-import type { AppState, ExamTarget, Subject, UserPreferences } from '../types';
+import type { AppState, StreamId, Subject, UserPreferences } from '../types';
 import {
   SUBJECTS,
   daysDiff,
@@ -25,7 +30,23 @@ import {
   playChime,
   todayISO,
 } from '../utils/scheduler';
+import {
+  ALL_STREAMS,
+  coerceExamForStream,
+  formatExamLabel,
+  getExamsForStream,
+  getStreamConfig,
+  getSubjectsForStream,
+} from '../utils/streams';
 import { isDeveloperAccount } from '../utils/firestoreSync';
+import {
+  GEMINI_API_KEY_PORTAL_URL,
+  clearStudentApiKey,
+  getStudentApiKey,
+  isPlausibleGeminiApiKey,
+  maskApiKey,
+  saveStudentApiKey,
+} from '../utils/userApiKey';
 import { PWAInstallButton } from './PWAInstallButton';
 import { GlassLabLockModal, LiquidGlassLabPanel } from './LiquidGlassLab';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -52,7 +73,6 @@ interface SettingsViewProps {
   onToast: (msg: string) => void;
 }
 
-const EXAM_OPTIONS: ExamTarget[] = ['JEE Main', 'JEE Advanced', 'Both'];
 
 export function SettingsView({
   state,
@@ -78,6 +98,11 @@ export function SettingsView({
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmSample, setConfirmSample] = useState(false);
 
+  // Per-student personal Gemini API key (stored strictly in this browser, never synced to Firestore)
+  const [savedApiKey, setSavedApiKey] = useState(() => getStudentApiKey(googleUser?.uid));
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [showApiKeyInput, setShowApiKeyInput] = useState(false);
+
   // Hidden Liquid Glass Lab unlock state (re-locks on leaving Settings or reloading)
   const tapCountRef = useRef(0);
   const lastTapAtRef = useRef(0);
@@ -87,8 +112,37 @@ export function SettingsView({
 
   const isDevAdmin = isDeveloperAccount(googleUser);
 
+  const handleSaveApiKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    const candidate = apiKeyInput.trim();
+    if (!candidate) {
+      onToast('Paste your Gemini API key first');
+      return;
+    }
+    if (!isPlausibleGeminiApiKey(candidate)) {
+      onToast('That does not look like a valid Gemini API key');
+      return;
+    }
+    const ok = saveStudentApiKey(googleUser?.uid, candidate);
+    if (ok) {
+      setSavedApiKey(candidate);
+      setApiKeyInput('');
+      setShowApiKeyInput(false);
+      onToast('Personal Gemini API key saved on this device');
+    } else {
+      onToast('Could not save API key in browser storage');
+    }
+  };
+
+  const handleRemoveApiKey = () => {
+    clearStudentApiKey(googleUser?.uid);
+    setSavedApiKey('');
+    setApiKeyInput('');
+    onToast('Personal Gemini API key removed');
+  };
+
   const handleSecretTitleTap = () => {
-    if (labUnlocked) return;
+    if (!isDevAdmin || labUnlocked) return;
     const now = Date.now();
     if (now - lastTapAtRef.current > 2400) {
       tapCountRef.current = 1;
@@ -104,6 +158,22 @@ export function SettingsView({
   };
 
   const { prefs } = state;
+  const activeStreamConfig = getStreamConfig(prefs.stream);
+  const streamExamOptions = getExamsForStream(prefs.stream);
+  const streamSubjectOptions = getSubjectsForStream(prefs.stream);
+
+  const handleStreamSelect = (nextStream: StreamId) => {
+    const nextExam = coerceExamForStream(nextStream, prefs.examTarget);
+    const nextSubjects = getSubjectsForStream(nextStream);
+    const nextDefaultSubject = nextSubjects.includes(prefs.defaultSubject)
+      ? prefs.defaultSubject
+      : nextSubjects[0];
+    onUpdatePrefs({
+      stream: nextStream,
+      examTarget: nextExam,
+      defaultSubject: nextDefaultSubject,
+    });
+  };
   const completedCount = state.c.filter((c) => c.k >= 4).length;
   const activeDaysCount = Object.keys(state.log).filter(
     (k) => (state.log[k] || 0) > 0,
@@ -201,8 +271,8 @@ export function SettingsView({
         />
       )}
 
-      {/* Hidden UI Theme Lab (Only rendered once unlocked via time-based passcode) */}
-      {labUnlocked && (
+      {/* Hidden UI Theme Lab (Strictly Developer Admin-Only, unlocked via time-based passcode) */}
+      {isDevAdmin && labUnlocked && (
         <LiquidGlassLabPanel
           uiStyle={prefs.uiStyle}
           config={prefs.glass}
@@ -271,17 +341,56 @@ export function SettingsView({
               </div>
             </div>
 
-            {/* Target Exam */}
+            {/* Academic Stream */}
+            <div className="space-y-2 pt-4 border-t border-slate-900/10 dark:border-white/12">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                  Academic stream
+                </label>
+                <span className="text-[11px] font-semibold ui-accent-text">
+                  {activeStreamConfig.label}
+                </span>
+              </div>
+              <div
+                className="flex flex-wrap items-center gap-1 p-1 ui-segmented"
+                role="radiogroup"
+                aria-label="Academic stream"
+              >
+                {ALL_STREAMS.map((id) => {
+                  const cfg = getStreamConfig(id);
+                  const active = prefs.stream === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-active={active}
+                      data-tone="primary"
+                      onClick={() => handleStreamSelect(id)}
+                      className="min-h-[36px] px-3 py-1.5 text-xs ui-segment whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {cfg.shortLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                {activeStreamConfig.description}
+              </p>
+            </div>
+
+            {/* Target Exam (Filtered to Active Stream + Boards) */}
             <div className="space-y-2 pt-4 border-t border-slate-900/10 dark:border-white/12">
               <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Target exam
+                Target exam · {activeStreamConfig.shortLabel} &amp; Boards
               </label>
               <div
-                className="inline-flex flex-wrap items-center gap-1 p-1 ui-segmented"
+                className="flex flex-wrap items-center gap-1 p-1 ui-segmented"
                 role="radiogroup"
                 aria-label="Target exam"
               >
-                {EXAM_OPTIONS.map((option) => {
+                {streamExamOptions.map((option) => {
                   const active = prefs.examTarget === option;
                   return (
                     <button
@@ -292,9 +401,9 @@ export function SettingsView({
                       data-active={active}
                       data-tone="primary"
                       onClick={() => onUpdatePrefs({ examTarget: option })}
-                      className="min-h-[38px] px-3.5 py-1.5 text-xs ui-segment whitespace-nowrap shrink-0 cursor-pointer"
+                      className="min-h-[36px] px-3 py-1.5 text-xs ui-segment whitespace-nowrap shrink-0 cursor-pointer"
                     >
-                      {option}
+                      {formatExamLabel(option)}
                     </button>
                   );
                 })}
@@ -413,13 +522,17 @@ export function SettingsView({
               </div>
               <select
                 id="settings-default-subject"
-                value={prefs.defaultSubject}
+                value={
+                  streamSubjectOptions.includes(prefs.defaultSubject)
+                    ? prefs.defaultSubject
+                    : streamSubjectOptions[0]
+                }
                 onChange={(e) =>
                   onUpdatePrefs({ defaultSubject: e.target.value as Subject })
                 }
                 className="min-h-[44px] sm:w-52 ui-input px-3.5 text-sm font-medium text-slate-900 dark:text-slate-100"
               >
-                {SUBJECTS.map((s) => (
+                {streamSubjectOptions.map((s) => (
                   <option
                     key={s}
                     value={s}
@@ -605,8 +718,105 @@ export function SettingsView({
           </section>
         </div>
 
-        {/* Right Column: Data, Backup & App */}
+        {/* Right Column: Personal Gemini API Key, Data & App */}
         <div className="lg:col-span-5 space-y-6">
+          {/* Personal Gemini API Key (BYOK for AI Mixed Quizzes) */}
+          <section className="liquid-glass p-6 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-start gap-2.5">
+                <KeyRound className="w-4 h-4 ui-accent-text shrink-0 mt-0.5" />
+                <div>
+                  <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                    Personal Gemini API key
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Each student uses their own Gemini API key to power AI Mixed Quizzes. Create a free key via the link below, or paste an existing key you already have.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <a
+              href={GEMINI_API_KEY_PORTAL_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 ui-btn-tonal px-4 py-2 text-xs font-bold whitespace-nowrap"
+            >
+              Generate your Gemini API key
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
+            </a>
+
+            {savedApiKey ? (
+              <div className="rounded-xl liquid-glass-inset px-3.5 py-3 flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <p className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                    <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                    API key saved on this device
+                  </p>
+                  <p className="mt-0.5 font-mono text-[11px] text-slate-600 dark:text-slate-300">
+                    {maskApiKey(savedApiKey)}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRemoveApiKey}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 ui-btn-danger px-3 py-1 text-xs font-semibold cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Remove
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-xl liquid-glass-inset px-3.5 py-2.5 text-xs text-slate-600 dark:text-slate-300">
+                No personal API key added yet. AI Mixed Quizzes will unlock once you save your key below.
+              </div>
+            )}
+
+            <form onSubmit={handleSaveApiKey} className="space-y-2.5">
+              <label
+                htmlFor="settings-gemini-api-key"
+                className="block text-xs font-semibold text-slate-600 dark:text-slate-300"
+              >
+                {savedApiKey ? 'Replace with another Gemini API key' : 'Paste your Gemini API key'}
+              </label>
+              <div className="flex items-center gap-2">
+                <div className="relative flex-1">
+                  <input
+                    id="settings-gemini-api-key"
+                    type={showApiKeyInput ? 'text' : 'password'}
+                    autoComplete="off"
+                    spellCheck={false}
+                    value={apiKeyInput}
+                    onChange={(e) => setApiKeyInput(e.target.value)}
+                    placeholder="AIzaSy..."
+                    className="w-full min-h-[42px] ui-input pl-3.5 pr-10 text-xs font-mono text-slate-900 dark:text-slate-100 placeholder-slate-400"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowApiKeyInput((s) => !s)}
+                    aria-label={showApiKeyInput ? 'Hide API key' : 'Show API key'}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 min-h-[32px] min-w-[32px] flex items-center justify-center text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white cursor-pointer"
+                  >
+                    {showApiKeyInput ? (
+                      <EyeOff className="w-4 h-4" />
+                    ) : (
+                      <Eye className="w-4 h-4" />
+                    )}
+                  </button>
+                </div>
+                <button
+                  type="submit"
+                  className="min-h-[42px] ui-btn-primary px-4 py-2 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  Save key
+                </button>
+              </div>
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Stored only in this browser&apos;s local storage — never saved to Firebase or included in JSON backups.
+              </p>
+            </form>
+          </section>
+
           <section className="liquid-glass p-6 space-y-5">
             <div>
               <h2 className="text-base font-bold text-slate-900 dark:text-white">
@@ -784,7 +994,7 @@ export function SettingsView({
               Offline app
             </h2>
             <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-              Install JEE Recall OS on your phone or laptop for full-screen launch and offline access to your 1-3-7-21 reviews, Vault, and Trap Diary.
+              Install Recall OS on your phone or laptop for full-screen launch and offline access to your 1-3-7-21 reviews, Vault, and Trap Diary.
             </p>
             <div className="pt-1">
               <PWAInstallButton variant="drawer" />
@@ -793,18 +1003,14 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* Stealth Passcode Lock Modal */}
-      {lockModalOpen && (
+      {/* Stealth Passcode Lock Modal (Strictly Developer Admin-Only) */}
+      {isDevAdmin && lockModalOpen && (
         <GlassLabLockModal
           onUnlock={() => {
             setLockModalOpen(false);
             setLabUnlocked(true);
-            if (isDevAdmin) {
-              setDevPanelOpen(true);
-              onToast('Developer options & Theme Lab unlocked');
-            } else {
-              onToast('UI Theme Lab unlocked');
-            }
+            setDevPanelOpen(true);
+            onToast('Developer options & Theme Lab unlocked');
           }}
           onClose={() => setLockModalOpen(false)}
         />

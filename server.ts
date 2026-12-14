@@ -13,13 +13,23 @@ const __dirname = path.dirname(__filename);
 const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
-function getAiClient(): GoogleGenAI {
-  const apiKey = process.env.GEMINI_API_KEY;
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured in the environment.');
-  }
+const STREAM_LABELS: Record<string, string> = {
+  'science-pcm': 'Science (PCM — Physics, Chemistry, Mathematics)',
+  'science-pcb': 'Science (PCB — Biology, Physics, Chemistry)',
+  'science-pcmb': 'Science (PCMB — Physics, Chemistry, Mathematics, Biology)',
+  commerce: 'Commerce (Accountancy, Economics, Business Studies, Commercial Law, Applied Maths)',
+  humanities: 'Humanities / Arts (History, Political Science, Geography, Economics, English)',
+  general: 'Competitive / General Studies (Quantitative Aptitude, Logical Reasoning, Verbal & English, General Awareness)',
+};
+
+function sanitizeShortText(val: unknown, maxLen: number, fallback = ''): string {
+  if (typeof val !== 'string') return fallback;
+  return val.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen) || fallback;
+}
+
+function createStudentAiClient(rawApiKey: string): GoogleGenAI {
   return new GoogleGenAI({
-    apiKey,
+    apiKey: rawApiKey,
     httpOptions: {
       headers: {
         'User-Agent': 'aistudio-build',
@@ -35,23 +45,72 @@ async function startServer() {
 
   app.post('/api/quiz', async (req, res) => {
     try {
-      const { concepts = [], traps = [] } = req.body ?? {};
-      const ai = getAiClient();
+      // Strictly require each student's own personal Gemini API key
+      const rawKeyHeader = req.header('x-gemini-api-key');
+      const studentApiKey = typeof rawKeyHeader === 'string' ? rawKeyHeader.trim() : '';
 
-      const safeConcepts = Array.isArray(concepts) ? concepts.slice(0, 12) : [];
-      const safeTraps = Array.isArray(traps) ? traps.slice(0, 8) : [];
+      if (!studentApiKey || studentApiKey.length < 20 || studentApiKey.length > 200 || /\s/.test(studentApiKey)) {
+        return res.status(401).json({
+          code: 'MISSING_USER_API_KEY',
+          error: 'Please add your personal Gemini API key in Settings before generating an AI quiz.',
+        });
+      }
 
-      const prompt = `You are an elite JEE Main & Advanced professor.
+      const {
+        concepts = [],
+        traps = [],
+        stream = 'science-pcm',
+        examTarget = 'JEE Main',
+        subjects = [],
+      } = req.body ?? {};
+
+      const safeStreamId =
+        typeof stream === 'string' && stream in STREAM_LABELS ? stream : 'science-pcm';
+      const streamLabel = STREAM_LABELS[safeStreamId];
+      const safeExam = sanitizeShortText(examTarget, 60, 'JEE Main');
+      const displayExam = safeExam === 'Both' ? 'JEE Main & Advanced' : safeExam;
+
+      const safeSubjects = Array.isArray(subjects)
+        ? subjects
+            .map((s) => sanitizeShortText(s, 40))
+            .filter(Boolean)
+            .slice(0, 8)
+        : ['Physics', 'Physical Chem', 'Organic Chem', 'Inorganic Chem', 'Maths'];
+      const subjectListStr =
+        safeSubjects.length > 0
+          ? safeSubjects.join(', ')
+          : 'Physics, Physical Chem, Organic Chem, Inorganic Chem, Maths';
+
+      const safeConcepts = Array.isArray(concepts)
+        ? concepts.slice(0, 12).map((c) => ({
+            sub: sanitizeShortText(c?.sub, 40),
+            ch: sanitizeShortText(c?.ch, 80),
+            t: sanitizeShortText(c?.t, 120),
+          }))
+        : [];
+      const safeTraps = Array.isArray(traps)
+        ? traps.slice(0, 8).map((t) => ({
+            ch: sanitizeShortText(t?.ch, 80),
+            trap: sanitizeShortText(t?.trap, 180),
+          }))
+        : [];
+
+      const ai = createStudentAiClient(studentApiKey);
+
+      const prompt = `You are an elite ${displayExam} examiner and professor for the ${streamLabel} stream.
 Write exactly 5 original multiple-choice questions mixing different chapters so consecutive questions differ (interleaving).
+Allowed subjects for this student: ${subjectListStr}
 Student's logged concepts: ${JSON.stringify(safeConcepts)}
 Student's active traps to exploit: ${JSON.stringify(safeTraps)}
 
 Requirements:
-- If the student's concepts/traps list is small or empty, draw high-yield JEE Main & Advanced problems across Physics, Chemistry, and Mathematics.
-- Distractors must reflect realistic student calculation, sign, or unit mistakes.
-- Use clean Unicode symbols for math (e.g. Δ, θ, π, √, ², ³, →, ≠, ≤, ≥, ∫, ∑) — NO LaTeX backslashes and NO dollar signs ($).
+- Tailor every question strictly to the ${displayExam} syllabus and ${streamLabel} stream.
+- Every "subject" value MUST be chosen from: ${subjectListStr}.
+- If the student's concepts/traps list is small or empty, draw high-yield ${displayExam} problems across ${subjectListStr}.
+- Distractors must reflect realistic student mistakes (e.g., formula mix-ups, sign/unit slips, journal/accounting adjustment traps, section/article confusion, or misreading conditions).
+- Use clean Unicode symbols when writing formulas or numbers (e.g. Δ, θ, π, √, ², ³, →, ≠, ≤, ≥, ₹, %) — NO LaTeX backslashes and NO dollar signs ($).
 - Each question must have exactly 4 concise options in "opts", and "ans" must be the 0-based index (0, 1, 2, or 3).
-- "sol" must give a crisp step-by-step derivation from the root equation.
+- "sol" must give a crisp step-by-step explanation starting from the core formula, rule, or principle.
 - "trap" must name the exact trap or distractor logic students fall into.`;
 
       const response = await ai.models.generateContent({
@@ -66,15 +125,15 @@ Requirements:
               properties: {
                 subject: {
                   type: Type.STRING,
-                  description: 'One of Physics, Physical Chem, Organic Chem, Inorganic Chem, or Maths',
+                  description: `One of: ${subjectListStr}`,
                 },
                 chapter: {
                   type: Type.STRING,
-                  description: 'Specific JEE chapter name',
+                  description: `Specific ${displayExam} chapter or topic name`,
                 },
                 q: {
                   type: Type.STRING,
-                  description: 'Full JEE-level question text using clean Unicode math',
+                  description: `Full ${displayExam}-level question text using clean Unicode`,
                 },
                 opts: {
                   type: Type.ARRAY,
@@ -87,11 +146,11 @@ Requirements:
                 },
                 sol: {
                   type: Type.STRING,
-                  description: 'Step-by-step solution starting from the root equation',
+                  description: 'Step-by-step solution starting from the root formula, rule, or concept',
                 },
                 trap: {
                   type: Type.STRING,
-                  description: 'Common trap or sign/unit pitfall exploited by the distractors',
+                  description: 'Common trap or distractor pitfall exploited by the choices',
                 },
               },
               required: ['subject', 'chapter', 'q', 'opts', 'ans', 'sol', 'trap'],
@@ -106,8 +165,9 @@ Requirements:
         return res.status(502).json({ error: 'Quiz model returned an empty set. Please try again.' });
       }
 
+      const fallbackSubject = safeSubjects[0] || 'Core Domain';
       const questions = parsed.slice(0, 5).map((item) => ({
-        subject: String(item.subject || 'Physics'),
+        subject: String(item.subject || fallbackSubject),
         chapter: String(item.chapter || 'General'),
         q: String(item.q || ''),
         opts: Array.isArray(item.opts) ? item.opts.slice(0, 4).map(String) : ['A', 'B', 'C', 'D'],
@@ -119,15 +179,22 @@ Requirements:
       return res.json({ questions });
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Failed to generate quiz';
-      console.error('Quiz generation error:', message);
-      if (message.includes('API_KEY_INVALID') || message.includes('PERMISSION_DENIED') || message.includes('GEMINI_API_KEY')) {
+      // Log only error class/status without ever logging request headers or API keys
+      console.error('Quiz generation error:', message.slice(0, 200));
+      if (
+        message.includes('API_KEY_INVALID') ||
+        message.includes('API key not valid') ||
+        message.includes('PERMISSION_DENIED') ||
+        message.includes('403')
+      ) {
         return res.status(401).json({
-          error: 'Gemini API key is missing or invalid. Check Settings > Secrets in AI Studio.',
+          code: 'INVALID_USER_API_KEY',
+          error: 'Your personal Gemini API key was rejected. Check or re-paste your key in Settings.',
         });
       }
       if (message.includes('RESOURCE_EXHAUSTED') || message.includes('429')) {
         return res.status(429).json({
-          error: 'Rate limit reached. Please wait a moment and try again.',
+          error: 'Your Gemini API key reached its rate limit. Wait a moment and try again.',
         });
       }
       return res.status(500).json({ error: 'Could not generate quiz right now. Please retry.' });
@@ -145,8 +212,6 @@ Requirements:
       appType: 'spa',
     });
 
-    // Prevent @vite/client from opening an unsupported HMR WebSocket in preview proxies
-    // while preserving updateStyle/removeStyle and createHotContext exports for Vite dev modules.
     app.get('/@vite/client', (_req, res) => {
       res.type('application/javascript').send(`
 const sheetsMap = new Map();
@@ -201,7 +266,7 @@ export class ErrorOverlay extends HTMLElement {}
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`JEE Recall OS server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Recall OS server listening on http://0.0.0.0:${PORT}`);
   });
 }
 

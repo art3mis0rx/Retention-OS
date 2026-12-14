@@ -1,6 +1,34 @@
 import { useState } from 'react';
-import { ArrowRight, CheckCircle2, Eye, Layers, Sparkles, AlertTriangle, RotateCcw } from 'lucide-react';
-import type { Concept, DrillSession, Mistake, QuizQuestion } from '../types';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckCircle2,
+  ExternalLink,
+  Eye,
+  KeyRound,
+  Layers,
+  RotateCcw,
+  Settings,
+  Sparkles,
+} from 'lucide-react';
+import type {
+  Concept,
+  DrillSession,
+  ExamTarget,
+  Mistake,
+  QuizQuestion,
+  StreamId,
+} from '../types';
+import {
+  formatExamLabel,
+  getExamMarkingMeta,
+  getSubjectsForStream,
+} from '../utils/streams';
+import {
+  GEMINI_API_KEY_PORTAL_URL,
+  getStudentApiKey,
+  maskApiKey,
+} from '../utils/userApiKey';
 import { ConceptImages } from './ConceptImages';
 import { MathText } from './MathText';
 
@@ -8,11 +36,15 @@ interface DrillViewProps {
   concepts: Concept[];
   mistakes: Mistake[];
   deck: DrillSession | null;
+  stream: StreamId;
+  examTarget: ExamTarget;
+  userUid: string | null;
   onStartDeck: (mode: 'mixed' | 'traps') => void;
   onRevealDeckCard: () => void;
   onGradeDeckCard: (remembered: boolean) => void;
   onCloseDeck: () => void;
   onSaveQuizTrap: (q: QuizQuestion) => void;
+  onOpenSettings: () => void;
 }
 
 interface QuizSession {
@@ -23,31 +55,60 @@ interface QuizSession {
   savedIndices: Record<number, boolean>;
 }
 
+function formatScore(val: number): string {
+  const rounded = Math.round(val * 100) / 100;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(2).replace(/0$/, '');
+}
+
 export function DrillView({
   concepts,
   mistakes,
   deck,
+  stream,
+  examTarget,
+  userUid,
   onStartDeck,
   onRevealDeckCard,
   onGradeDeckCard,
   onCloseDeck,
   onSaveQuizTrap,
+  onOpenSettings,
 }: DrillViewProps) {
   const [mode, setMode] = useState<'fc' | 'ai'>('fc');
   const [quizLoading, setQuizLoading] = useState(false);
   const [quizError, setQuizError] = useState<string | null>(null);
+  const [quizErrorCode, setQuizErrorCode] = useState<string | null>(null);
   const [quiz, setQuiz] = useState<QuizSession | null>(null);
 
   const activeMode = deck ? 'fc' : mode;
+  const examLabel = formatExamLabel(examTarget);
+  const marking = getExamMarkingMeta(stream, examTarget);
+  const studentApiKey = getStudentApiKey(userUid);
 
   async function generateQuiz() {
+    const apiKey = getStudentApiKey(userUid);
+    if (!apiKey) {
+      setQuizErrorCode('MISSING_USER_API_KEY');
+      setQuizError(
+        'Add your personal Gemini API key in Settings first to generate AI quizzes.',
+      );
+      return;
+    }
+
     setQuizLoading(true);
     setQuizError(null);
+    setQuizErrorCode(null);
     try {
       const res = await fetch('/api/quiz', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Gemini-Api-Key': apiKey,
+        },
         body: JSON.stringify({
+          stream,
+          examTarget,
+          subjects: getSubjectsForStream(stream),
           concepts: concepts.slice(0, 12).map((c) => ({
             sub: c.sub,
             ch: c.ch,
@@ -64,6 +125,7 @@ export function DrillView({
       });
       const data = await res.json();
       if (!res.ok) {
+        setQuizErrorCode(typeof data.code === 'string' ? data.code : null);
         throw new Error(data.error || 'Could not generate quiz.');
       }
       if (!Array.isArray(data.questions) || data.questions.length === 0) {
@@ -88,10 +150,11 @@ export function DrillView({
   function selectQuizOption(optIdx: number) {
     if (!quiz || quiz.selectedOption !== null) return;
     const isCorrect = optIdx === quiz.questions[quiz.index].ans;
+    const delta = isCorrect ? marking.positive : -marking.negative;
     setQuiz({
       ...quiz,
       selectedOption: optIdx,
-      score: quiz.score + (isCorrect ? 4 : -1),
+      score: Math.round((quiz.score + delta) * 100) / 100,
     });
   }
 
@@ -168,7 +231,7 @@ export function DrillView({
                   Interleaved recall deck
                 </h2>
                 <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  5 cards drawn from your concepts and unresolved traps, shuffled across chapters so each question forces you to identify the topic cold—just like the JEE paper.
+                  5 cards drawn from your concepts and unresolved traps, shuffled across chapters so each question forces you to identify the topic cold—just like the {examLabel} exam.
                 </p>
               </div>
               <div className="flex flex-wrap gap-3">
@@ -333,35 +396,101 @@ export function DrillView({
         </>
       )}
 
-      {/* Mode 2: Server-Side Gemini Mixed Quiz */}
+      {/* Mode 2: Server-Side Gemini Mixed Quiz (Per-Student Personal API Key) */}
       {activeMode === 'ai' && (
         <div className="max-w-3xl">
           {!quiz && !quizLoading && !quizError && (
-            <section className="liquid-glass p-6 sm:p-8 space-y-5">
-              <div>
-                <h2 className="text-lg font-bold text-slate-900 dark:text-white">
-                  JEE Main &amp; Advanced mixed quiz
-                </h2>
-                <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Generates 5 interleaved MCQs calibrated to your logged concepts and active traps, complete with realistic distractors, +4 / −1 JEE marking, and root-equation solutions.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={generateQuiz}
-                className="min-h-[44px] inline-flex items-center gap-2 ui-btn-tonal px-5 py-2.5 text-sm font-bold cursor-pointer"
-              >
-                <Sparkles className="w-4 h-4" />
-                Generate 5-question quiz
-              </button>
-            </section>
+            !studentApiKey ? (
+              <section className="liquid-glass p-6 sm:p-8 space-y-5">
+                <div className="flex items-start gap-3">
+                  <div className="w-10 h-10 rounded-xl liquid-glass-inset flex items-center justify-center shrink-0">
+                    <KeyRound className="w-5 h-5 ui-accent-text" />
+                  </div>
+                  <div>
+                    <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                      Add your personal Gemini API key to generate quizzes
+                    </h2>
+                    <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                      Each student uses their own Gemini API key for {marking.title} ({marking.schemeLabel}). Generate a free key from Google AI Studio, or paste one you already have in Settings. Your key stays strictly in this browser.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="rounded-xl liquid-glass-inset p-4 space-y-2 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                  <p className="font-bold text-slate-900 dark:text-white">
+                    Quick 2-step setup
+                  </p>
+                  <p>
+                    1. Open Google AI Studio to create a personal Gemini API key (skip this step if you already have one).
+                  </p>
+                  <p>
+                    2. Open Settings → <span className="font-semibold">Personal Gemini API key</span> and paste your key to unlock AI quiz generation.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-3">
+                  <a
+                    href={GEMINI_API_KEY_PORTAL_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[44px] inline-flex items-center gap-2 ui-btn-tonal px-4 py-2.5 text-sm font-bold"
+                  >
+                    Generate Gemini API key
+                    <ExternalLink className="w-4 h-4" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="min-h-[44px] inline-flex items-center gap-2 ui-btn-primary px-5 py-2.5 text-sm font-bold cursor-pointer"
+                  >
+                    <Settings className="w-4 h-4" />
+                    Paste key in Settings
+                  </button>
+                </div>
+              </section>
+            ) : (
+              <section className="liquid-glass p-6 sm:p-8 space-y-5">
+                <div>
+                  <h2 className="text-lg font-bold text-slate-900 dark:text-white">
+                    {marking.title}
+                  </h2>
+                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {marking.description}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl liquid-glass-inset px-3.5 py-2.5 text-xs">
+                  <span className="inline-flex items-center gap-1.5 text-slate-700 dark:text-slate-200 font-medium">
+                    <KeyRound className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    Using your personal API key (
+                    <span className="font-mono font-semibold">{maskApiKey(studentApiKey)}</span>)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onOpenSettings}
+                    className="font-bold ui-accent-text hover:opacity-80 transition-opacity cursor-pointer"
+                  >
+                    Manage in Settings
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={generateQuiz}
+                  className="min-h-[44px] inline-flex items-center gap-2 ui-btn-tonal px-5 py-2.5 text-sm font-bold cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  Generate 5-question quiz
+                </button>
+              </section>
+            )
           )}
 
           {quizLoading && (
             <section className="liquid-glass p-10 text-center space-y-4">
               <div className="w-16 h-16 mx-auto rounded-full ui-breathe-orb animate-breathe" />
               <p className="text-sm font-semibold text-slate-800 dark:text-slate-100">
-                Crafting interleaved JEE questions from your weak spots...
+                Crafting interleaved {examLabel} questions from your weak spots...
               </p>
             </section>
           )}
@@ -375,7 +504,29 @@ export function DrillView({
                   <p className="mt-1 text-sm text-slate-700 dark:text-slate-200">{quizError}</p>
                 </div>
               </div>
-              <div className="flex gap-3">
+              <div className="flex flex-wrap gap-3">
+                {(quizErrorCode === 'MISSING_USER_API_KEY' ||
+                  quizErrorCode === 'INVALID_USER_API_KEY') && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={onOpenSettings}
+                      className="min-h-[44px] inline-flex items-center gap-1.5 ui-btn-primary px-4 py-2 text-sm font-bold cursor-pointer"
+                    >
+                      <Settings className="w-4 h-4" />
+                      Open Settings
+                    </button>
+                    <a
+                      href={GEMINI_API_KEY_PORTAL_URL}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="min-h-[44px] inline-flex items-center gap-1.5 ui-btn-tonal px-4 py-2 text-sm font-semibold"
+                    >
+                      Get Gemini API key
+                      <ExternalLink className="w-4 h-4" />
+                    </a>
+                  </>
+                )}
                 <button
                   type="button"
                   onClick={generateQuiz}
@@ -386,7 +537,10 @@ export function DrillView({
                 </button>
                 <button
                   type="button"
-                  onClick={() => setQuizError(null)}
+                  onClick={() => {
+                    setQuizError(null);
+                    setQuizErrorCode(null);
+                  }}
                   className="min-h-[44px] ui-btn-secondary px-4 py-2 text-sm font-semibold cursor-pointer"
                 >
                   Back
@@ -398,10 +552,10 @@ export function DrillView({
           {quiz && quiz.index >= quiz.questions.length && (
             <section className="liquid-glass p-8 text-center space-y-4">
               <h2 className="text-3xl font-extrabold text-slate-900 dark:text-white tabular-nums">
-                {quiz.score} / {quiz.questions.length * 4}
+                {formatScore(quiz.score)} / {formatScore(quiz.questions.length * marking.positive)}
               </h2>
               <p className="text-sm text-slate-600 dark:text-slate-300">
-                Scored with official JEE marking (+4 correct, −1 wrong).
+                Scored with {examLabel} marking ({marking.schemeLabel}).
               </p>
               <div className="flex flex-wrap justify-center gap-3 pt-2">
                 <button
@@ -434,7 +588,7 @@ export function DrillView({
                     <span className="ui-accent-text font-bold">{q.subject}</span> · {q.chapter}
                   </span>
                   <span>
-                    Q{quiz.index + 1}/{quiz.questions.length} · Score: {quiz.score}
+                    Q{quiz.index + 1}/{quiz.questions.length} · Score: {formatScore(quiz.score)}
                   </span>
                 </div>
 
@@ -483,7 +637,7 @@ export function DrillView({
                   <div className="space-y-3 pt-2">
                     <div className="rounded-xl liquid-glass-inset p-4 text-sm text-slate-800 dark:text-slate-100 leading-relaxed">
                       <div className="text-xs font-bold ui-accent-text mb-1">
-                        Root-equation solution
+                        Step-by-step solution
                       </div>
                       <MathText text={q.sol} mode="prose" />
                     </div>

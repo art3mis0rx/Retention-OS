@@ -254,7 +254,7 @@ export function CalendarSyncModal({
             {needsAuth || !googleUser ? (
               <div className="rounded-xl liquid-glass-inset p-4 space-y-3">
                 <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 leading-relaxed">
-                  Connect your Google account so JEE Recall OS can add these {plannedEvents.length}{' '}
+                  Connect your Google account so Recall OS can add these {plannedEvents.length}{' '}
                   event{plannedEvents.length === 1 ? '' : 's'} directly to your primary Google Calendar.
                 </p>
                 <div className="flex justify-start">

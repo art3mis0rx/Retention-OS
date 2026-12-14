@@ -9,14 +9,14 @@ import {
   Search,
   Trash2,
 } from 'lucide-react';
-import type { Concept, Subject } from '../types';
+import type { Concept, StreamId, Subject } from '../types';
 import {
   STAGE_NAMES,
-  SUBJECTS,
   conceptRetention,
   retentionColor,
   retentionStateText,
 } from '../utils/scheduler';
+import { getEffectiveSubjects, getStreamConfig } from '../utils/streams';
 import { ConceptImages } from './ConceptImages';
 import { MathText } from './MathText';
 
@@ -27,6 +27,7 @@ const MILESTONE_LABELS = ['Day 1', 'Day 3', 'Day 7', 'Day 21'] as const;
 
 interface VaultViewProps {
   concepts: Concept[];
+  stream: StreamId;
   isDark?: boolean;
   activeTab: VaultTab;
   onTabChange: (tab: VaultTab) => void;
@@ -38,6 +39,7 @@ interface VaultViewProps {
 
 export function VaultView({
   concepts,
+  stream,
   isDark = false,
   activeTab,
   onTabChange,
@@ -51,13 +53,23 @@ export function VaultView({
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
+  const streamConfig = getStreamConfig(stream);
+  const visibleSubjects = getEffectiveSubjects(
+    stream,
+    concepts.map((c) => c.sub),
+  );
+  const effectiveSubjectFilter =
+    subjectFilter === 'ALL' || visibleSubjects.includes(subjectFilter)
+      ? subjectFilter
+      : 'ALL';
+
   const activeConcepts = concepts.filter((c) => c.k < 4);
   const completedConcepts = concepts.filter((c) => c.k >= 4);
   const tabPool = activeTab === 'completed' ? completedConcepts : activeConcepts;
 
   const q = query.trim().toLowerCase();
   const filtered = tabPool.filter((c) => {
-    const matchesSubject = subjectFilter === 'ALL' || c.sub === subjectFilter;
+    const matchesSubject = effectiveSubjectFilter === 'ALL' || c.sub === effectiveSubjectFilter;
     const matchesQuery =
       !q || `${c.t} ${c.ch} ${c.f} ${c.h}`.toLowerCase().includes(q);
     return matchesSubject && matchesQuery;
@@ -145,17 +157,17 @@ export function VaultView({
         >
           <button
             type="button"
-            data-active={subjectFilter === 'ALL'}
+            data-active={effectiveSubjectFilter === 'ALL'}
             onClick={() => setSubjectFilter('ALL')}
             className="min-h-[36px] px-3 py-1.5 text-xs ui-segment whitespace-nowrap shrink-0 cursor-pointer"
           >
             All
           </button>
-          {SUBJECTS.map((sub) => (
+          {visibleSubjects.map((sub) => (
             <button
               key={sub}
               type="button"
-              data-active={subjectFilter === sub}
+              data-active={effectiveSubjectFilter === sub}
               onClick={() => setSubjectFilter(sub)}
               className="min-h-[36px] px-3 py-1.5 text-xs ui-segment whitespace-nowrap shrink-0 cursor-pointer"
             >
@@ -371,7 +383,7 @@ export function VaultView({
                     {c.f && (
                       <div>
                         <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                          Core formula
+                          {streamConfig.formulaLabel}
                         </p>
                         <div className="rounded-xl liquid-glass-inset p-3 font-mono text-xs sm:text-sm text-slate-900 dark:text-slate-100 leading-relaxed overflow-x-auto">
                           <MathText text={c.f} mode="formula" />
@@ -381,7 +393,7 @@ export function VaultView({
                     {c.h && (
                       <div>
                         <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
-                          Derivation / intuition
+                          {streamConfig.hintLabel}
                         </p>
                         <div className="rounded-xl liquid-glass-inset p-3 text-sm text-slate-800 dark:text-slate-100 leading-relaxed">
                           <MathText text={c.h} mode="prose" />

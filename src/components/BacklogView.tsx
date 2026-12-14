@@ -19,37 +19,26 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import type { BacklogEntry, Subject } from '../types';
+import type { BacklogEntry, StreamId, Subject } from '../types';
 import {
-  SUBJECTS,
   addDays,
   emptySubjectCounts,
   todayISO,
 } from '../utils/scheduler';
+import {
+  SUBJECT_COLOR_PALETTE,
+  getEffectiveSubjects,
+  getStreamConfig,
+} from '../utils/streams';
 
 interface BacklogViewProps {
   entries: BacklogEntry[];
+  stream: StreamId;
   isDark?: boolean;
   onOpenCheckin: () => void;
   onQuickAdjust: (subject: Subject, delta: number) => void;
   onDeleteEntry: (date: string) => void;
 }
-
-const SUBJECT_COLORS_LIGHT: Record<Subject, string> = {
-  Physics: '#4f46e5',
-  'Physical Chem': '#d97706',
-  'Organic Chem': '#c026d3',
-  'Inorganic Chem': '#059669',
-  Maths: '#e11d48',
-};
-
-const SUBJECT_COLORS_DARK: Record<Subject, string> = {
-  Physics: '#818cf8',
-  'Physical Chem': '#fbbf24',
-  'Organic Chem': '#e879f9',
-  'Inorganic Chem': '#34d399',
-  Maths: '#fb7185',
-};
 
 const SHORT_MONTHS = [
   'Jan',
@@ -78,15 +67,12 @@ interface ChartPoint {
   total: number;
   delta: number | null;
   note?: string;
-  Physics: number;
-  'Physical Chem': number;
-  'Organic Chem': number;
-  'Inorganic Chem': number;
-  Maths: number;
+  [subject: string]: string | number | null | undefined;
 }
 
 export function BacklogView({
   entries,
+  stream,
   isDark = false,
   onOpenCheckin,
   onQuickAdjust,
@@ -97,7 +83,19 @@ export function BacklogView({
   const [selectedSubject, setSelectedSubject] = useState<Subject | 'ALL'>('ALL');
   const [confirmDeleteDate, setConfirmDeleteDate] = useState<string | null>(null);
 
-  const subjectColors = isDark ? SUBJECT_COLORS_DARK : SUBJECT_COLORS_LIGHT;
+  const streamConfig = getStreamConfig(stream);
+  const activeSubjects = useMemo(
+    () =>
+      getEffectiveSubjects(
+        stream,
+        entries.flatMap((e) => Object.keys(e.bySub || {})),
+      ),
+    [stream, entries],
+  );
+
+  const getSubjectColor = (sub: Subject) =>
+    SUBJECT_COLOR_PALETTE[sub] || (isDark ? '#818cf8' : '#4f46e5');
+
   const gridStroke = isDark ? 'rgba(226, 232, 240, 0.12)' : 'rgba(15, 23, 42, 0.10)';
   const axisTickFill = isDark ? '#cbd5e1' : '#475569';
   const axisLineStroke = isDark ? 'rgba(226, 232, 240, 0.18)' : 'rgba(15, 23, 42, 0.14)';
@@ -115,7 +113,7 @@ export function BacklogView({
   const first = sorted.length > 0 ? sorted[0] : null;
   const hasLoggedToday = latest?.date === today;
 
-  const latestBySub = latest ? latest.bySub : emptySubjectCounts();
+  const latestBySub = latest ? latest.bySub : emptySubjectCounts(activeSubjects);
   const currentTotal = latest ? latest.total : 0;
   const prevDelta = latest && previous ? latest.total - previous.total : null;
   const overallDelta = latest && first && sorted.length > 1 ? latest.total - first.total : null;
@@ -123,14 +121,15 @@ export function BacklogView({
   const heaviestSubject = useMemo(() => {
     let topSub: Subject | null = null;
     let topVal = 0;
-    for (const s of SUBJECTS) {
-      if (latestBySub[s] > topVal) {
-        topVal = latestBySub[s];
+    for (const s of activeSubjects) {
+      const val = latestBySub[s] || 0;
+      if (val > topVal) {
+        topVal = val;
         topSub = s;
       }
     }
     return topSub ? { subject: topSub, count: topVal } : null;
-  }, [latestBySub]);
+  }, [latestBySub, activeSubjects]);
 
   const chartData: ChartPoint[] = useMemo(() => {
     const cutoff =
@@ -150,20 +149,19 @@ export function BacklogView({
       const globalIdx = sorted.findIndex((e) => e.date === entry.date);
       const prevEntry = globalIdx > 0 ? sorted[globalIdx - 1] : null;
       const delta = prevEntry ? entry.total - prevEntry.total : null;
-      return {
+      const point: ChartPoint = {
         date: entry.date,
         label: entry.date === today ? 'Today' : formatShortDate(entry.date),
         total: entry.total,
         delta: idx === 0 && !prevEntry ? null : delta,
         note: entry.note,
-        Physics: entry.bySub.Physics || 0,
-        'Physical Chem': entry.bySub['Physical Chem'] || 0,
-        'Organic Chem': entry.bySub['Organic Chem'] || 0,
-        'Inorganic Chem': entry.bySub['Inorganic Chem'] || 0,
-        Maths: entry.bySub.Maths || 0,
       };
+      for (const s of activeSubjects) {
+        point[s] = entry.bySub[s] || 0;
+      }
+      return point;
     });
-  }, [sorted, windowRange, today]);
+  }, [sorted, windowRange, today, activeSubjects]);
 
   const trendState: 'down' | 'up' | 'flat' =
     prevDelta !== null
@@ -189,8 +187,15 @@ export function BacklogView({
           ? '#fbbf24'
           : '#d97706';
 
+  const effectiveSelectedSubject =
+    selectedSubject === 'ALL' || activeSubjects.includes(selectedSubject)
+      ? selectedSubject
+      : 'ALL';
+
   const visibleSubjects =
-    selectedSubject === 'ALL' ? SUBJECTS : [selectedSubject];
+    effectiveSelectedSubject === 'ALL'
+      ? activeSubjects
+      : [effectiveSelectedSubject];
 
   return (
     <div className="space-y-6">
@@ -203,7 +208,7 @@ export function BacklogView({
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 tabular-nums">
             {latest
               ? `Last check-in ${latest.date === today ? 'today' : formatShortDate(latest.date)} · ${currentTotal} pending item${currentTotal === 1 ? '' : 's'}`
-              : 'Track daily backlog across JEE subjects and watch it shrink over time.'}
+              : `Track daily backlog across ${streamConfig.shortLabel} subjects and watch it shrink over time.`}
           </p>
         </div>
 
@@ -331,7 +336,7 @@ export function BacklogView({
             <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
               {chartMode === 'total'
                 ? 'Watch whether your total backlog is falling or rising across check-ins.'
-                : 'Compare backlog growth or reduction across individual JEE subjects.'}
+                : `Compare backlog growth or reduction across individual ${streamConfig.shortLabel} subjects.`}
             </p>
           </div>
 
@@ -392,14 +397,14 @@ export function BacklogView({
           <div className="flex flex-wrap items-center gap-1.5 mb-4">
             <button
               type="button"
-              data-active={selectedSubject === 'ALL'}
+              data-active={effectiveSelectedSubject === 'ALL'}
               onClick={() => setSelectedSubject('ALL')}
               className="min-h-[32px] px-3 py-1 text-xs ui-chip whitespace-nowrap cursor-pointer"
             >
               All subjects
             </button>
-            {SUBJECTS.map((sub) => {
-              const active = selectedSubject === sub;
+            {activeSubjects.map((sub) => {
+              const active = effectiveSelectedSubject === sub;
               return (
                 <button
                   key={sub}
@@ -410,7 +415,7 @@ export function BacklogView({
                 >
                   <span
                     className="w-2.5 h-0.5 rounded-full shrink-0"
-                    style={{ backgroundColor: subjectColors[sub] }}
+                    style={{ backgroundColor: getSubjectColor(sub) }}
                   />
                   {sub}
                 </button>
@@ -469,7 +474,7 @@ export function BacklogView({
                     content={({ active, payload }) => {
                       if (!active || !payload?.length) return null;
                       const pt = payload[0].payload as ChartPoint;
-                      const activeSubs = SUBJECTS.filter((s) => pt[s] > 0);
+                      const activeSubs = activeSubjects.filter((s) => Number(pt[s] || 0) > 0);
                       return (
                         <div className="liquid-glass-strong rounded-xl! px-3.5 py-2.5 text-xs tabular-nums max-w-xs">
                           <div className="font-bold text-slate-900 dark:text-white">
@@ -501,11 +506,11 @@ export function BacklogView({
                             <div className="mt-1.5 pt-1.5 border-t border-slate-900/10 dark:border-white/12 space-y-0.5 text-slate-700 dark:text-slate-200">
                               {activeSubs.map((s) => (
                                 <div key={s} className="flex justify-between gap-4">
-                                  <span className="font-semibold" style={{ color: subjectColors[s] }}>
+                                  <span className="font-semibold" style={{ color: getSubjectColor(s) }}>
                                     {s}
                                   </span>
                                   <span className="font-bold text-slate-900 dark:text-white">
-                                    {pt[s]}
+                                    {Number(pt[s] || 0)}
                                   </span>
                                 </div>
                               ))}
@@ -569,11 +574,11 @@ export function BacklogView({
                                 key={sub}
                                 className="flex items-center justify-between gap-5"
                               >
-                                <span className="font-semibold" style={{ color: subjectColors[sub] }}>
+                                <span className="font-semibold" style={{ color: getSubjectColor(sub) }}>
                                   {sub}
                                 </span>
                                 <span className="font-bold text-slate-900 dark:text-white">
-                                  {pt[sub]}
+                                  {Number(pt[sub] || 0)}
                                 </span>
                               </div>
                             ))}
@@ -587,10 +592,10 @@ export function BacklogView({
                       key={sub}
                       type="monotone"
                       dataKey={sub}
-                      stroke={subjectColors[sub]}
+                      stroke={getSubjectColor(sub)}
                       strokeWidth={2.2}
-                      dot={{ r: 3.5, fill: dotBg, stroke: subjectColors[sub], strokeWidth: 2 }}
-                      activeDot={{ r: 5, fill: subjectColors[sub], stroke: dotBg, strokeWidth: 2 }}
+                      dot={{ r: 3.5, fill: dotBg, stroke: getSubjectColor(sub), strokeWidth: 2 }}
+                      activeDot={{ r: 5, fill: getSubjectColor(sub), stroke: dotBg, strokeWidth: 2 }}
                     />
                   ))}
                 </LineChart>
@@ -614,7 +619,7 @@ export function BacklogView({
           </div>
 
           <div className="space-y-4">
-            {SUBJECTS.map((sub) => {
+            {activeSubjects.map((sub) => {
               const count = latestBySub[sub] || 0;
               const pct =
                 currentTotal > 0 ? Math.round((count / currentTotal) * 100) : 0;
@@ -660,7 +665,7 @@ export function BacklogView({
                       className="h-full rounded-full transition-all duration-300"
                       style={{
                         width: `${pct}%`,
-                        backgroundColor: subjectColors[sub],
+                        backgroundColor: getSubjectColor(sub),
                       }}
                     />
                   </div>
@@ -691,7 +696,7 @@ export function BacklogView({
                 const idx = sorted.findIndex((e) => e.date === entry.date);
                 const prev = idx > 0 ? sorted[idx - 1] : null;
                 const delta = prev ? entry.total - prev.total : null;
-                const activeSubs = SUBJECTS.filter((s) => (entry.bySub[s] || 0) > 0);
+                const activeSubs = activeSubjects.filter((s) => (entry.bySub[s] || 0) > 0);
                 const isConfirming = confirmDeleteDate === entry.date;
 
                 return (

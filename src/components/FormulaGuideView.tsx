@@ -1,8 +1,9 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Check, Copy, FlaskConical, Plus, Search } from 'lucide-react';
+import type { StreamId } from '../types';
 import { MathFormula } from './MathText';
 
-type DictSubject = 'Maths' | 'Physics' | 'Chemistry' | 'Greek';
+type DictSubject = 'Maths' | 'Physics' | 'Chemistry' | 'Commerce' | 'Greek';
 
 interface SymbolEntry {
   id: string;
@@ -134,6 +135,20 @@ const SYMBOL_DICTIONARY: SymbolEntry[] = [
   { id: 'c-t2g', subject: 'Chemistry', category: 'Physical & Coordination', name: 'd-orbital split levels', latex: 't_{2g},\\ e_{g}' },
   { id: 'c-hybrid', subject: 'Chemistry', category: 'Physical & Coordination', name: 'Orbital hybridization', latex: '\\text{sp}^{3}\\text{d}^{2}' },
 
+  // ===================== COMMERCE & ECONOMICS =====================
+  { id: 'cm-cr', subject: 'Commerce', category: 'Accounting Ratios & Valuation', name: 'Current ratio', latex: '\\text{CR} = \\frac{\\text{Current Assets}}{\\text{Current Liabilities}}' },
+  { id: 'cm-qr', subject: 'Commerce', category: 'Accounting Ratios & Valuation', name: 'Quick / liquid ratio', latex: '\\text{QR} = \\frac{\\text{Quick Assets}}{\\text{Current Liabilities}}' },
+  { id: 'cm-de', subject: 'Commerce', category: 'Accounting Ratios & Valuation', name: 'Debt-equity ratio', latex: '\\text{D/E} = \\frac{\\text{Long-term Debt}}{\\text{Shareholders\\textquotesingle\\ Funds}}' },
+  { id: 'cm-gw', subject: 'Commerce', category: 'Accounting Ratios & Valuation', name: 'Goodwill (Super Profit)', latex: '\\text{Goodwill} = \\text{Super Profit} \\times n' },
+  { id: 'cm-sac', subject: 'Commerce', category: 'Accounting Ratios & Valuation', name: 'Sacrificing ratio', latex: '\\text{Sacrifice} = \\text{Old Share} - \\text{New Share}' },
+  { id: 'cm-slm', subject: 'Commerce', category: 'Depreciation & Finance', name: 'SLM depreciation', latex: '\\text{Dep.} = \\frac{\\text{Cost} - \\text{Scrap Value}}{\\text{Useful Life}}' },
+  { id: 'cm-ci', subject: 'Commerce', category: 'Depreciation & Finance', name: 'Compound amount', latex: 'A = P\\left(1 + \\frac{r}{100}\\right)^{n}' },
+  { id: 'cm-pv', subject: 'Commerce', category: 'Depreciation & Finance', name: 'Present value of annuity', latex: '\\text{PV} = R \\cdot \\frac{1 - (1 + i)^{-n}}{i}' },
+  { id: 'cm-ed', subject: 'Commerce', category: 'Economics & Macro', name: 'Price elasticity of demand', latex: 'e_{p} = -\\frac{\\Delta Q}{\\Delta P} \\cdot \\frac{P}{Q}' },
+  { id: 'cm-mr', subject: 'Commerce', category: 'Economics & Macro', name: 'Marginal revenue / cost', latex: '\\text{MR} = \\frac{\\Delta \\text{TR}}{\\Delta Q},\\quad \\text{MC} = \\frac{\\Delta \\text{TC}}{\\Delta Q}' },
+  { id: 'cm-gdp', subject: 'Commerce', category: 'Economics & Macro', name: 'Expenditure method GDP', latex: '\\text{GDP}_{\\text{MP}} = C + I + G + (X - M)' },
+  { id: 'cm-mult', subject: 'Commerce', category: 'Economics & Macro', name: 'Investment multiplier', latex: 'k = \\frac{1}{1 - \\text{MPC}} = \\frac{1}{\\text{MPS}}' },
+
   // ===================== GREEK ALPHABET =====================
   { id: 'g-alpha', subject: 'Greek', category: 'Lowercase Greek', name: 'alpha', latex: '\\alpha' },
   { id: 'g-beta', subject: 'Greek', category: 'Lowercase Greek', name: 'beta', latex: '\\beta' },
@@ -185,17 +200,35 @@ const QUICK_EXAMPLES: { subject: string; label: string; latex: string }[] = [
     label: 'Combining \\text, subscripts, and \\rightleftharpoons',
     latex: '\\text{N}_{2} + 3\\text{H}_{2} \\rightleftharpoons 2\\text{NH}_{3}',
   },
+  {
+    subject: 'Commerce',
+    label: 'Combining \\frac, \\Delta, and subscripts',
+    latex: 'e_{p} = -\\frac{\\Delta Q}{\\Delta P} \\cdot \\frac{P}{Q}',
+  },
 ];
 
 interface FormulaGuideViewProps {
+  stream?: StreamId;
   onToast: (msg: string) => void;
 }
 
-export function FormulaGuideView({ onToast }: FormulaGuideViewProps) {
-  const [subjectFilter, setSubjectFilter] = useState<'ALL' | DictSubject>('ALL');
+export function FormulaGuideView({ stream, onToast }: FormulaGuideViewProps) {
+  const [subjectFilter, setSubjectFilter] = useState<'ALL' | DictSubject>(
+    stream === 'commerce' ? 'Commerce' : 'ALL',
+  );
   const [query, setQuery] = useState('');
-  const [sandboxLatex, setSandboxLatex] = useState('\\int_{a}^{b} x^{2}\\,dx');
+  const [sandboxLatex, setSandboxLatex] = useState(
+    stream === 'commerce'
+      ? 'e_{p} = -\\frac{\\Delta Q}{\\Delta P} \\cdot \\frac{P}{Q}'
+      : '\\int_{a}^{b} x^{2}\\,dx',
+  );
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (stream === 'commerce') {
+      setSubjectFilter('Commerce');
+    }
+  }, [stream]);
 
   const filteredSymbols = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -250,7 +283,7 @@ export function FormulaGuideView({ onToast }: FormulaGuideViewProps) {
           LaTeX Symbol Dictionary
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 max-w-2xl">
-          Look up the exact LaTeX command for any Maths, Physics, Chemistry, or Greek symbol. Click Copy to paste into your concepts, or tap + to test it in the live sandbox.
+          Look up the exact LaTeX command for Maths, Physics, Chemistry, Commerce, Economics, or Greek symbols. Click Copy to paste into your concepts, or tap + to test it in the live sandbox.
         </p>
       </div>
 
@@ -370,7 +403,7 @@ export function FormulaGuideView({ onToast }: FormulaGuideViewProps) {
           role="tablist"
           aria-label="Filter symbol dictionary by subject"
         >
-          {(['ALL', 'Maths', 'Physics', 'Chemistry', 'Greek'] as const).map((sub) => (
+          {(['ALL', 'Maths', 'Physics', 'Chemistry', 'Commerce', 'Greek'] as const).map((sub) => (
             <button
               key={sub}
               type="button"
