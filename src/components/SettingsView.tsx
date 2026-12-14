@@ -157,7 +157,7 @@ export function SettingsView({
   };
 
   const handleSecretTitleTap = () => {
-    if (!isDevAdmin || labUnlocked) return;
+    if (labUnlocked) return;
     const now = Date.now();
     if (now - lastTapAtRef.current > 2400) {
       tapCountRef.current = 1;
@@ -286,8 +286,8 @@ export function SettingsView({
         />
       )}
 
-      {/* Hidden UI Theme Lab (Strictly Developer Admin-Only, unlocked via time-based passcode) */}
-      {isDevAdmin && labUnlocked && (
+      {/* Hidden UI Theme Lab (App Customisation unlocked via time-based passcode) */}
+      {labUnlocked && (
         <LiquidGlassLabPanel
           uiStyle={prefs.uiStyle}
           config={prefs.glass}
@@ -1143,14 +1143,18 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* Stealth Passcode Lock Modal (Strictly Developer Admin-Only) */}
-      {isDevAdmin && lockModalOpen && (
+      {/* Stealth Passcode Lock Modal (Unlocks Theme Lab for all users; Developer panel only for admin) */}
+      {lockModalOpen && (
         <GlassLabLockModal
           onUnlock={() => {
             setLockModalOpen(false);
             setLabUnlocked(true);
-            setDevPanelOpen(true);
-            onToast('Developer options & Theme Lab unlocked');
+            if (isDevAdmin) {
+              setDevPanelOpen(true);
+              onToast('Developer options & Theme Lab unlocked');
+            } else {
+              onToast('Theme Lab unlocked');
+            }
           }}
           onClose={() => setLockModalOpen(false)}
         />
