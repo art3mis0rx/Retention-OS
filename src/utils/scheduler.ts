@@ -5,6 +5,8 @@ import type {
   ExamTarget,
   GlassConfig,
   GlassPresetId,
+  MaterialContrastMode,
+  MaterialControlShape,
   MaterialSeedId,
   MaterialYouConfig,
   MistakeCategory,
@@ -259,7 +261,75 @@ export const DEFAULT_MATERIAL_YOU_CONFIG: MaterialYouConfig = {
   seed: 'terracotta',
   cornerRadius: 20,
   tonalElevation: 60,
+  contrast: 'standard',
+  controlShape: 'rounded',
 };
+
+export interface UiThemeDefinition {
+  id: UiStyle;
+  name: string;
+  tagline: string;
+  lightPreview: [string, string, string]; // [surface, card, primary]
+  darkPreview: [string, string, string];
+  lightMetaColor: string;
+  darkMetaColor: string;
+}
+
+export const UI_THEME_DEFINITIONS: UiThemeDefinition[] = [
+  {
+    id: 'material-you',
+    name: 'Material You',
+    tagline: 'Dynamic tonal surfaces with 10 color seeds & custom geometry',
+    lightPreview: ['#FFF8F5', '#F6EAE4', '#9E4226'],
+    darkPreview: ['#181210', '#271E1B', '#FFB59C'],
+    lightMetaColor: '#FFF8F5',
+    darkMetaColor: '#181210',
+  },
+  {
+    id: 'liquid-glass',
+    name: 'Liquid Glass',
+    tagline: 'Refractive prism glass over studio architectural grid',
+    lightPreview: ['#E6EEFF', '#FFFFFF', '#4F46E5'],
+    darkPreview: ['#070B16', '#151E34', '#818CF8'],
+    lightMetaColor: '#e6eeff',
+    darkMetaColor: '#070b16',
+  },
+  {
+    id: 'paper-editorial',
+    name: 'Editorial Paper',
+    tagline: 'Warm archival notebook pages with crisp ink borders',
+    lightPreview: ['#FAF7F0', '#F3EDE0', '#1E3A5F'],
+    darkPreview: ['#171513', '#23201C', '#93C5FD'],
+    lightMetaColor: '#FAF7F0',
+    darkMetaColor: '#171513',
+  },
+  {
+    id: 'nordic-slate',
+    name: 'Nordic Slate',
+    tagline: 'Calm low-glare Scandinavian mist and glacier blue tones',
+    lightPreview: ['#F2F5F8', '#E7EDF4', '#1D5B8F'],
+    darkPreview: ['#0F1722', '#172233', '#7CC4FA'],
+    lightMetaColor: '#F2F5F8',
+    darkMetaColor: '#0F1722',
+  },
+  {
+    id: 'obsidian-focus',
+    name: 'Obsidian Focus',
+    tagline: 'High-contrast OLED monochrome studio with emerald accents',
+    lightPreview: ['#F8F9FA', '#EFF2F5', '#057A55'],
+    darkPreview: ['#090A0D', '#13161C', '#34D399'],
+    lightMetaColor: '#F8F9FA',
+    darkMetaColor: '#090A0D',
+  },
+];
+
+export const VALID_UI_STYLES: UiStyle[] = UI_THEME_DEFINITIONS.map((t) => t.id);
+
+export function getUiThemeDefinition(style: UiStyle): UiThemeDefinition {
+  return (
+    UI_THEME_DEFINITIONS.find((t) => t.id === style) ?? UI_THEME_DEFINITIONS[0]
+  );
+}
 
 export const MATERIAL_YOU_PALETTES: MaterialYouPaletteDefinition[] = [
   {
@@ -472,15 +542,233 @@ export const MATERIAL_YOU_PALETTES: MaterialYouPaletteDefinition[] = [
       onSurfaceVariant: '#D4C2C8',
     },
   },
+  {
+    id: 'amber',
+    name: 'Honey Ochre',
+    tagline: 'Warm golden parchment & amber',
+    swatches: ['#8A5A00', '#FFDEA8', '#F2E0C4'],
+    light: {
+      surface: '#FFFBF3',
+      surfaceLow: '#FAF3E6',
+      surfaceContainer: '#F4EBD9',
+      surfaceHigh: '#EDE2CC',
+      surfaceHighest: '#E6D9C0',
+      surfaceInset: '#FCF6EB',
+      outlineVariant: '#D4C5AA',
+      outlineSubtle: 'rgba(138, 90, 0, 0.14)',
+      primary: '#8A5A00',
+      onPrimary: '#FFFFFF',
+      primaryContainer: '#FFDEA8',
+      onPrimaryContainer: '#2C1A00',
+      secondaryContainer: '#F2E0C4',
+      onSecondaryContainer: '#261A07',
+      onSurface: '#211B13',
+      onSurfaceVariant: '#504536',
+    },
+    dark: {
+      surface: '#17130D',
+      surfaceLow: '#201B13',
+      surfaceContainer: '#272117',
+      surfaceHigh: '#322B1E',
+      surfaceHighest: '#3D3526',
+      surfaceInset: '#1D1810',
+      outlineVariant: '#524735',
+      outlineSubtle: 'rgba(255, 200, 112, 0.16)',
+      primary: '#F9BD57',
+      onPrimary: '#472C00',
+      primaryContainer: '#664100',
+      onPrimaryContainer: '#FFDEA8',
+      secondaryContainer: '#4E3F29',
+      onSecondaryContainer: '#F4E2C6',
+      onSurface: '#EDE2D3',
+      onSurfaceVariant: '#D3C5B0',
+    },
+  },
+  {
+    id: 'crimson',
+    name: 'Garnet Red',
+    tagline: 'Focused ruby & rose slate',
+    swatches: ['#9E2A3B', '#FFD9DD', '#F4DDE0'],
+    light: {
+      surface: '#FFF8F8',
+      surfaceLow: '#FCF0F1',
+      surfaceContainer: '#F6E7E8',
+      surfaceHigh: '#F0DCDF',
+      surfaceHighest: '#E9D2D5',
+      surfaceInset: '#FDF3F4',
+      outlineVariant: '#D8BFC2',
+      outlineSubtle: 'rgba(158, 42, 59, 0.14)',
+      primary: '#9E2A3B',
+      onPrimary: '#FFFFFF',
+      primaryContainer: '#FFD9DD',
+      onPrimaryContainer: '#40000D',
+      secondaryContainer: '#F4DDE0',
+      onSecondaryContainer: '#2C1518',
+      onSurface: '#23191A',
+      onSurfaceVariant: '#534345',
+    },
+    dark: {
+      surface: '#191112',
+      surfaceLow: '#23191B',
+      surfaceContainer: '#2B2022',
+      surfaceHigh: '#362A2C',
+      surfaceHighest: '#423437',
+      surfaceInset: '#1F1617',
+      outlineVariant: '#574346',
+      outlineSubtle: 'rgba(255, 179, 187, 0.16)',
+      primary: '#FFB2BC',
+      onPrimary: '#620E20',
+      primaryContainer: '#801F31',
+      onPrimaryContainer: '#FFD9DD',
+      secondaryContainer: '#5A3F43',
+      onSecondaryContainer: '#F7DFE2',
+      onSurface: '#F0DEE0',
+      onSurfaceVariant: '#D7C1C4',
+    },
+  },
+  {
+    id: 'cobalt',
+    name: 'Royal Cobalt',
+    tagline: 'Crisp electric sky & sapphire',
+    swatches: ['#1557B0', '#D3E4FF', '#DCE6F7'],
+    light: {
+      surface: '#F9FBFF',
+      surfaceLow: '#F1F5FC',
+      surfaceContainer: '#E8EFFA',
+      surfaceHigh: '#DFE8F6',
+      surfaceHighest: '#D5E1F2',
+      surfaceInset: '#F4F7FD',
+      outlineVariant: '#BECAE0',
+      outlineSubtle: 'rgba(21, 87, 176, 0.14)',
+      primary: '#1557B0',
+      onPrimary: '#FFFFFF',
+      primaryContainer: '#D3E4FF',
+      onPrimaryContainer: '#001C3B',
+      secondaryContainer: '#DCE6F7',
+      onSecondaryContainer: '#121D2E',
+      onSurface: '#181C23',
+      onSurfaceVariant: '#424752',
+    },
+    dark: {
+      surface: '#0F131B',
+      surfaceLow: '#171C27',
+      surfaceContainer: '#1E2533',
+      surfaceHigh: '#273042',
+      surfaceHighest: '#323C52',
+      surfaceInset: '#141923',
+      outlineVariant: '#424C61',
+      outlineSubtle: 'rgba(164, 200, 255, 0.16)',
+      primary: '#A4C8FF',
+      onPrimary: '#003064',
+      primaryContainer: '#00468C',
+      onPrimaryContainer: '#D3E4FF',
+      secondaryContainer: '#34445E',
+      onSecondaryContainer: '#DCE6F7',
+      onSurface: '#E2E7F2',
+      onSurfaceVariant: '#C1C8D6',
+    },
+  },
+  {
+    id: 'forest',
+    name: 'Emerald Pine',
+    tagline: 'Deep woodland moss & jade',
+    swatches: ['#0E6B4E', '#A8F2D2', '#CFE9DD'],
+    light: {
+      surface: '#F6FBF8',
+      surfaceLow: '#EEF6F2',
+      surfaceContainer: '#E4F0EA',
+      surfaceHigh: '#DAE9E2',
+      surfaceHighest: '#D0E2DA',
+      surfaceInset: '#F1F8F5',
+      outlineVariant: '#BACCC3',
+      outlineSubtle: 'rgba(14, 107, 78, 0.14)',
+      primary: '#0E6B4E',
+      onPrimary: '#FFFFFF',
+      primaryContainer: '#A8F2D2',
+      onPrimaryContainer: '#002116',
+      secondaryContainer: '#CFE9DD',
+      onSecondaryContainer: '#0E2018',
+      onSurface: '#161D1A',
+      onSurfaceVariant: '#3E4944',
+    },
+    dark: {
+      surface: '#0E1512',
+      surfaceLow: '#161F1B',
+      surfaceContainer: '#1C2823',
+      surfaceHigh: '#24332D',
+      surfaceHighest: '#2E3F38',
+      surfaceInset: '#131C18',
+      outlineVariant: '#3E4F47',
+      outlineSubtle: 'rgba(134, 219, 186, 0.16)',
+      primary: '#86DBBA',
+      onPrimary: '#003828',
+      primaryContainer: '#00513B',
+      onPrimaryContainer: '#A8F2D2',
+      secondaryContainer: '#2E4B3F',
+      onSecondaryContainer: '#CFE9DD',
+      onSurface: '#DFE8E3',
+      onSurfaceVariant: '#BDCAC3',
+    },
+  },
+  {
+    id: 'monochrome',
+    name: 'Graphite Ink',
+    tagline: 'Minimal neutral monochrome M3',
+    swatches: ['#3F434A', '#E1E3E8', '#E6E8EC'],
+    light: {
+      surface: '#FAFAFB',
+      surfaceLow: '#F3F4F6',
+      surfaceContainer: '#ECEEF1',
+      surfaceHigh: '#E4E7EB',
+      surfaceHighest: '#DCDFE5',
+      surfaceInset: '#F6F7F9',
+      outlineVariant: '#C4C8D0',
+      outlineSubtle: 'rgba(63, 67, 74, 0.14)',
+      primary: '#3F434A',
+      onPrimary: '#FFFFFF',
+      primaryContainer: '#E1E3E8',
+      onPrimaryContainer: '#16181C',
+      secondaryContainer: '#E6E8EC',
+      onSecondaryContainer: '#1C1E22',
+      onSurface: '#181A1E',
+      onSurfaceVariant: '#4B4F57',
+    },
+    dark: {
+      surface: '#111214',
+      surfaceLow: '#191B1F',
+      surfaceContainer: '#202227',
+      surfaceHigh: '#2A2D33',
+      surfaceHighest: '#353941',
+      surfaceInset: '#16181C',
+      outlineVariant: '#4A4E57',
+      outlineSubtle: 'rgba(218, 222, 230, 0.15)',
+      primary: '#D4D8E0',
+      onPrimary: '#1D2024',
+      primaryContainer: '#363A42',
+      onPrimaryContainer: '#EFF1F5',
+      secondaryContainer: '#383C44',
+      onSecondaryContainer: '#E5E8EE',
+      onSurface: '#E7E9EE',
+      onSurfaceVariant: '#C2C6CE',
+    },
+  },
 ];
 
 const MATERIAL_SEED_IDS: MaterialSeedId[] = [
+  'terracotta',
   'indigo',
   'sage',
-  'terracotta',
   'ocean',
   'plum',
+  'amber',
+  'crimson',
+  'cobalt',
+  'forest',
+  'monochrome',
 ];
+
+const MATERIAL_CONTRAST_MODES: MaterialContrastMode[] = ['standard', 'medium', 'high'];
+const MATERIAL_CONTROL_SHAPES: MaterialControlShape[] = ['rounded', 'pill'];
 
 export function getMaterialYouPalette(seed: MaterialSeedId): MaterialYouPaletteDefinition {
   return (
@@ -496,14 +784,24 @@ export function normalizeMaterialYouConfig(raw: unknown): MaterialYouConfig {
   const seed = MATERIAL_SEED_IDS.includes(obj.seed as MaterialSeedId)
     ? (obj.seed as MaterialSeedId)
     : DEFAULT_MATERIAL_YOU_CONFIG.seed;
+  const contrast = MATERIAL_CONTRAST_MODES.includes(obj.contrast as MaterialContrastMode)
+    ? (obj.contrast as MaterialContrastMode)
+    : DEFAULT_MATERIAL_YOU_CONFIG.contrast;
+  const controlShape = MATERIAL_CONTROL_SHAPES.includes(
+    obj.controlShape as MaterialControlShape,
+  )
+    ? (obj.controlShape as MaterialControlShape)
+    : DEFAULT_MATERIAL_YOU_CONFIG.controlShape;
   return {
     seed,
     cornerRadius: Math.round(
-      clampNum(obj.cornerRadius, DEFAULT_MATERIAL_YOU_CONFIG.cornerRadius, 16, 32),
+      clampNum(obj.cornerRadius, DEFAULT_MATERIAL_YOU_CONFIG.cornerRadius, 10, 28),
     ),
     tonalElevation: Math.round(
       clampNum(obj.tonalElevation, DEFAULT_MATERIAL_YOU_CONFIG.tonalElevation, 0, 100),
     ),
+    contrast,
+    controlShape,
   };
 }
 
@@ -564,8 +862,9 @@ export function normalizePrefs(raw: unknown): UserPreferences {
       ? obj.examDate
       : '';
   const theme: ThemeMode = obj.theme === 'dark' ? 'dark' : 'light';
-  const uiStyle: UiStyle =
-    obj.uiStyle === 'liquid-glass' ? 'liquid-glass' : 'material-you';
+  const uiStyle: UiStyle = VALID_UI_STYLES.includes(obj.uiStyle as UiStyle)
+    ? (obj.uiStyle as UiStyle)
+    : 'material-you';
   const glass = normalizeGlassConfig(obj.glass);
   const materialYou = normalizeMaterialYouConfig(obj.materialYou);
 

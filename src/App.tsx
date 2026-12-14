@@ -6,6 +6,7 @@ import {
   Database,
   Flame,
   Home,
+  Info,
   Library,
   LogOut,
   Menu,
@@ -47,6 +48,7 @@ import {
   emptySubjectCounts,
   getDueConcepts,
   getMaterialYouPalette,
+  getUiThemeDefinition,
   loadState,
   saveState,
   shuffleArray,
@@ -85,6 +87,7 @@ import { CalendarSyncModal } from './components/CalendarSyncModal';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { AuthAccessGate } from './components/AuthAccessGate';
 import { DeveloperView } from './components/DeveloperView';
+import { AboutView } from './components/AboutView';
 import {
   clearAccessToken,
   connectGoogleCalendar,
@@ -124,6 +127,7 @@ const NAV_ITEMS: { id: ViewId; label: string; icon: React.ComponentType<{ classN
   { id: 'formulas', label: 'LaTeX Guide', icon: Sigma },
   { id: 'play', label: 'Playbook', icon: BookOpen },
   { id: 'developer', label: 'Developer', icon: Code2 },
+  { id: 'about', label: 'About', icon: Info },
 ];
 
 type ActiveModal =
@@ -325,29 +329,30 @@ export default function App() {
     const uidToLoad = googleUser.uid;
     hydratedUidRef.current = uidToLoad;
 
-    void loadOrInitializeUserCloudState(googleUser, stateRef.current, !isStoragePaused)
+    // Ensure first-time cloud profile creation immediately persists the student's chosen stream/exam from onboarding
+    let initialLocalState = stateRef.current;
+    if (!isDevAdmin && accessRecord?.stream) {
+      const targetStream = accessRecord.stream;
+      const targetExam = coerceExamForStream(targetStream, accessRecord.examTarget);
+      const streamSubs = getSubjectsForStream(targetStream);
+      const nextDefaultSub = streamSubs.includes(initialLocalState.prefs.defaultSubject)
+        ? initialLocalState.prefs.defaultSubject
+        : streamSubs[0];
+      initialLocalState = {
+        ...initialLocalState,
+        prefs: {
+          ...initialLocalState.prefs,
+          stream: targetStream,
+          examTarget: targetExam,
+          defaultSubject: nextDefaultSub,
+        },
+      };
+    }
+
+    void loadOrInitializeUserCloudState(googleUser, initialLocalState, !isStoragePaused)
       .then(({ state: cloudState, migratedLocal }) => {
         if (cancelled) return;
-        let nextCloudState = cloudState;
-
-        // If this is a brand-new user migrating local defaults and their access record already has chosen stream/exam, apply it
-        if (migratedLocal && accessRecord?.stream) {
-          const targetStream = accessRecord.stream;
-          const targetExam = coerceExamForStream(targetStream, accessRecord.examTarget);
-          const streamSubs = getSubjectsForStream(targetStream);
-          const nextDefaultSub = streamSubs.includes(cloudState.prefs.defaultSubject)
-            ? cloudState.prefs.defaultSubject
-            : streamSubs[0];
-          nextCloudState = {
-            ...cloudState,
-            prefs: {
-              ...cloudState.prefs,
-              stream: targetStream,
-              examTarget: targetExam,
-              defaultSubject: nextDefaultSub,
-            },
-          };
-        }
+        const nextCloudState = cloudState;
 
         lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(
           nextCloudState.rt,
@@ -370,7 +375,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [hasAppAccess, googleUser, accessRecord, isStoragePaused, handleCloudError, showToast]);
+  }, [hasAppAccess, googleUser, accessRecord, isDevAdmin, isStoragePaused, handleCloudError, showToast]);
 
   // Apply live developer stream/exam overrides whenever overrideVersion advances
   useEffect(() => {
@@ -458,6 +463,7 @@ export default function App() {
         googleUser,
         stateRef.current.rt,
         stateRef.current.prefs,
+        isDevAdmin,
       ).catch(handleCloudError);
     }, 1200);
 
@@ -465,6 +471,7 @@ export default function App() {
   }, [
     hasAppAccess,
     googleUser,
+    isDevAdmin,
     cloudHydratedUid,
     isStoragePaused,
     isOverStorageQuota,
@@ -538,7 +545,8 @@ export default function App() {
   }, []);
 
   const isDark = state.prefs.theme === 'dark';
-  const isMaterialYou = state.prefs.uiStyle === 'material-you';
+  const isGlassTheme = state.prefs.uiStyle === 'liquid-glass';
+  const isSolidTheme = !isGlassTheme;
 
   const setTheme = (theme: 'light' | 'dark') => {
     setState((prev) => ({
@@ -555,20 +563,32 @@ export default function App() {
     const root = document.documentElement;
     root.classList.toggle('dark', isDark);
     root.setAttribute('data-ui', state.prefs.uiStyle);
+    root.setAttribute('data-m3-contrast', state.prefs.materialYou.contrast);
+    root.setAttribute('data-m3-shape', state.prefs.materialYou.controlShape);
 
     const metaTheme = document.querySelector('meta[name="theme-color"]');
     if (metaTheme) {
-      if (isMaterialYou) {
+      if (state.prefs.uiStyle === 'material-you') {
         const palette = getMaterialYouPalette(state.prefs.materialYou.seed);
         metaTheme.setAttribute(
           'content',
           isDark ? palette.dark.surface : palette.light.surface,
         );
       } else {
-        metaTheme.setAttribute('content', isDark ? '#070b16' : '#e6eeff');
+        const def = getUiThemeDefinition(state.prefs.uiStyle);
+        metaTheme.setAttribute(
+          'content',
+          isDark ? def.darkMetaColor : def.lightMetaColor,
+        );
       }
     }
-  }, [isDark, isMaterialYou, state.prefs.uiStyle, state.prefs.materialYou.seed]);
+  }, [
+    isDark,
+    state.prefs.uiStyle,
+    state.prefs.materialYou.seed,
+    state.prefs.materialYou.contrast,
+    state.prefs.materialYou.controlShape,
+  ]);
 
   // Sync Material You (Material Design 3) dynamic tonal palette & geometry tokens
   useEffect(() => {
@@ -667,10 +687,10 @@ export default function App() {
     if (dispMap) {
       dispMap.setAttribute(
         'scale',
-        String(!isMaterialYou && g.useRefraction ? g.refractionScale : 0),
+        String(isGlassTheme && g.useRefraction ? g.refractionScale : 0),
       );
     }
-  }, [state.prefs.glass, isDark, isMaterialYou]);
+  }, [state.prefs.glass, isDark, isGlassTheme]);
 
   useEffect(() => {
     const saved = saveState(state);
@@ -1128,11 +1148,26 @@ export default function App() {
   };
 
   const handleImportJSON = (data: AppState) => {
-    lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(data.rt, data.prefs);
-    setState(data);
-    runCloudWrite((user) => clearAndReplaceCloudState(user, data), {
-      projectedState: data,
-    });
+    // Non-developer students cannot overwrite their locked stream/exam via JSON backup restore
+    const sanitizedData: AppState = isDevAdmin
+      ? data
+      : {
+          ...data,
+          prefs: {
+            ...data.prefs,
+            stream: state.prefs.stream,
+            examTarget: state.prefs.examTarget,
+          },
+        };
+    lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(
+      sanitizedData.rt,
+      sanitizedData.prefs,
+    );
+    setState(sanitizedData);
+    runCloudWrite(
+      (user) => clearAndReplaceCloudState(user, sanitizedData, true, isDevAdmin),
+      { projectedState: sanitizedData },
+    );
     showToast('Backup restored');
   };
 
@@ -1243,18 +1278,44 @@ export default function App() {
   };
 
   const handleUpdatePrefs = (patch: Partial<UserPreferences>) => {
-    setState((prev) => ({
-      ...prev,
-      prefs: { ...prev.prefs, ...patch },
-    }));
+    setState((prev) => {
+      if (!isDevAdmin) {
+        const { stream: _s, examTarget: _e, ...allowedPatch } = patch;
+        void _s;
+        void _e;
+        return {
+          ...prev,
+          prefs: { ...prev.prefs, ...allowedPatch },
+        };
+      }
+      return {
+        ...prev,
+        prefs: { ...prev.prefs, ...patch },
+      };
+    });
   };
 
   const handleResetPrefs = () => {
-    setState((prev) => ({
-      ...prev,
-      rt: '20:00',
-      prefs: { ...DEFAULT_PREFS },
-    }));
+    setState((prev) => {
+      if (!isDevAdmin) {
+        const streamSubs = getSubjectsForStream(prev.prefs.stream);
+        return {
+          ...prev,
+          rt: '20:00',
+          prefs: {
+            ...DEFAULT_PREFS,
+            stream: prev.prefs.stream,
+            examTarget: prev.prefs.examTarget,
+            defaultSubject: streamSubs[0],
+          },
+        };
+      }
+      return {
+        ...prev,
+        rt: '20:00',
+        prefs: { ...DEFAULT_PREFS },
+      };
+    });
     showToast('Settings reset to defaults');
   };
 
@@ -1272,7 +1333,7 @@ export default function App() {
     lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(clearedState.rt, clearedState.prefs);
     setState(clearedState);
     runCloudWrite(
-      (user) => clearAndReplaceCloudState(user, clearedState, !isStoragePaused),
+      (user) => clearAndReplaceCloudState(user, clearedState, !isStoragePaused, isDevAdmin),
       { allowWhenOverQuota: true },
     );
     setReviewSession(null);
@@ -1294,9 +1355,10 @@ export default function App() {
     };
     lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(seedState.rt, seedState.prefs);
     setState(seedState);
-    runCloudWrite((user) => clearAndReplaceCloudState(user, seedState), {
-      projectedState: seedState,
-    });
+    runCloudWrite(
+      (user) => clearAndReplaceCloudState(user, seedState, true, isDevAdmin),
+      { projectedState: seedState },
+    );
     showToast(`Sample ${getStreamConfig(state.prefs.stream).shortLabel} pack loaded`);
   };
 
@@ -1306,7 +1368,7 @@ export default function App() {
   return (
     <div className="min-h-dvh flex flex-col md:flex-row relative overflow-x-hidden text-slate-900 dark:text-slate-100">
       {/* High-Definition Sculptural Prism Studio Backdrop & Crisp Optical Grid (Liquid Glass mode only) */}
-      {!isMaterialYou && (
+      {isGlassTheme && (
         <div className="fixed inset-0 -z-10 pointer-events-none overflow-hidden select-none">
           {/* Light Mode Studio Prism Wallpaper */}
           <img
@@ -1352,7 +1414,7 @@ export default function App() {
           isSigningIn={isGoogleSigningIn}
           authError={authError}
           isDark={isDark}
-          isMaterialYou={isMaterialYou}
+          isMaterialYou={isSolidTheme}
           onToggleTheme={toggleTheme}
           onGoogleSignIn={handleGoogleSignIn}
           onGoogleSignOut={handleGoogleSignOut}
@@ -1360,7 +1422,7 @@ export default function App() {
         />
       ) : (
         <>
-      {/* Desktop Persistent Sidebar (Floating Diamond Glass or Material You Navigation Drawer) */}
+      {/* Desktop Persistent Sidebar (Floating Diamond Glass or Solid Theme Navigation Drawer) */}
       <aside
         aria-label="Sidebar navigation"
         className="hidden md:flex md:flex-col w-60 shrink-0 sticky top-3 h-[calc(100dvh-1.5rem)] ml-3 my-3 liquid-glass m3-sidebar p-4"
@@ -1374,7 +1436,7 @@ export default function App() {
             {brandPrefix}{' '}
             <span
               className={
-                isMaterialYou
+                isSolidTheme
                   ? 'm3-accent-text'
                   : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 dark:from-indigo-400 dark:via-violet-400 dark:to-fuchsia-400 bg-clip-text text-transparent'
               }
@@ -1391,7 +1453,7 @@ export default function App() {
           type="button"
           onClick={() => setActiveModal({ type: 'capture' })}
           className={
-            isMaterialYou
+            isSolidTheme
               ? 'mb-5 w-full min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-3 text-sm font-bold m3-fab active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer'
               : 'mb-5 w-full min-h-[44px] inline-flex items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-indigo-600/25 hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer'
           }
@@ -1413,10 +1475,10 @@ export default function App() {
                 onClick={() => navigate(item.id)}
                 className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
                   isActive
-                    ? isMaterialYou
+                    ? isSolidTheme
                       ? 'm3-nav-pill font-bold border border-transparent'
                       : 'bg-white/80 text-slate-950 shadow-sm border border-white/85 dark:bg-white/16 dark:text-white dark:border-white/20'
-                    : isMaterialYou
+                    : isSolidTheme
                       ? 'm3-nav-idle text-slate-700 hover:text-slate-950 hover:bg-black/5 border border-transparent dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/8'
                       : 'text-slate-700 hover:text-slate-950 hover:bg-white/45 border border-transparent dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10'
                 }`}
@@ -1424,7 +1486,7 @@ export default function App() {
                 <Icon
                   className={`w-4 h-4 shrink-0 ${
                     isActive
-                      ? isMaterialYou
+                      ? isSolidTheme
                         ? 'text-current'
                         : 'text-indigo-600 dark:text-indigo-300'
                       : 'text-slate-500 dark:text-slate-400'
@@ -1504,10 +1566,10 @@ export default function App() {
             onClick={() => navigate('settings')}
             className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
               !reviewSession && view === 'settings'
-                ? isMaterialYou
+                ? isSolidTheme
                   ? 'm3-nav-pill font-bold border border-transparent'
                   : 'bg-white/80 text-slate-950 shadow-sm border border-white/85 dark:bg-white/16 dark:text-white dark:border-white/20'
-                : isMaterialYou
+                : isSolidTheme
                   ? 'm3-nav-idle text-slate-700 hover:text-slate-950 hover:bg-black/5 border border-transparent dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/8'
                   : 'text-slate-700 hover:text-slate-950 hover:bg-white/45 border border-transparent dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10'
             }`}
@@ -1515,7 +1577,7 @@ export default function App() {
             <Settings
               className={`w-4 h-4 shrink-0 ${
                 !reviewSession && view === 'settings'
-                  ? isMaterialYou
+                  ? isSolidTheme
                     ? 'text-current'
                     : 'text-indigo-600 dark:text-indigo-300'
                   : 'text-slate-500 dark:text-slate-400'
@@ -1547,7 +1609,7 @@ export default function App() {
               {brandPrefix}{' '}
               <span
                 className={
-                  isMaterialYou
+                  isSolidTheme
                     ? 'm3-accent-text'
                     : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 dark:from-indigo-400 dark:via-violet-400 dark:to-fuchsia-400 bg-clip-text text-transparent'
                 }
@@ -1571,7 +1633,7 @@ export default function App() {
               type="button"
               onClick={() => setActiveModal({ type: 'capture' })}
               className={
-                isMaterialYou
+                isSolidTheme
                   ? 'min-h-[40px] inline-flex items-center gap-1.5 m3-fab px-4 py-2 text-xs font-bold active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer'
                   : 'min-h-[40px] inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 px-4 py-2 text-xs font-bold text-white shadow-md shadow-indigo-600/20 hover:brightness-105 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 cursor-pointer'
               }
@@ -1598,7 +1660,7 @@ export default function App() {
                   {brandPrefix}{' '}
                   <span
                     className={
-                      isMaterialYou
+                      isSolidTheme
                         ? 'm3-accent-text'
                         : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 dark:from-indigo-400 dark:via-violet-400 dark:to-fuchsia-400 bg-clip-text text-transparent'
                     }
@@ -1633,10 +1695,10 @@ export default function App() {
                     onClick={() => navigate(item.id)}
                     className={`w-full min-h-[48px] flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
                       isActive
-                        ? isMaterialYou
+                        ? isSolidTheme
                           ? 'm3-nav-pill font-bold'
                           : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white font-bold shadow-md shadow-indigo-600/20'
-                        : isMaterialYou
+                        : isSolidTheme
                           ? 'm3-nav-idle text-slate-700 hover:text-slate-950 hover:bg-black/5 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/8'
                           : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10'
                     }`}
@@ -1714,10 +1776,10 @@ export default function App() {
                 onClick={() => navigate('settings')}
                 className={`w-full min-h-[48px] flex items-center gap-3 px-4 py-3 rounded-xl text-sm font-semibold transition-all cursor-pointer ${
                   !reviewSession && view === 'settings'
-                    ? isMaterialYou
+                    ? isSolidTheme
                       ? 'm3-nav-pill font-bold'
                       : 'bg-gradient-to-r from-indigo-600 via-violet-600 to-fuchsia-600 text-white font-bold shadow-md shadow-indigo-600/20'
-                    : isMaterialYou
+                    : isSolidTheme
                       ? 'm3-nav-idle text-slate-700 hover:text-slate-950 hover:bg-black/5 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/8'
                       : 'text-slate-700 hover:text-slate-950 hover:bg-white/60 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10'
                 }`}
@@ -1828,6 +1890,14 @@ export default function App() {
             <FormulaGuideView stream={state.prefs.stream} onToast={showToast} />
           ) : view === 'developer' ? (
             <DeveloperView googleUser={googleUser} onToast={showToast} />
+          ) : view === 'about' ? (
+            <AboutView
+              stream={state.prefs.stream}
+              examTarget={state.prefs.examTarget}
+              onOpenPlaybook={() => navigate('play')}
+              onOpenSettings={() => navigate('settings')}
+              onOpenDeveloper={() => navigate('developer')}
+            />
           ) : view === 'settings' ? (
             <SettingsView
               state={state}
@@ -1858,6 +1928,7 @@ export default function App() {
                 quotaKb: studentQuotaKb,
                 isDevAdmin,
               }}
+              onOpenDeveloper={() => navigate('developer')}
               onToast={showToast}
             />
           ) : (

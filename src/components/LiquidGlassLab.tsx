@@ -11,13 +11,21 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import type { GlassConfig, MaterialYouConfig, UiStyle } from '../types';
+import type {
+  GlassConfig,
+  MaterialContrastMode,
+  MaterialControlShape,
+  MaterialYouConfig,
+  UiStyle,
+} from '../types';
 import {
   DEFAULT_GLASS_CONFIG,
   DEFAULT_MATERIAL_YOU_CONFIG,
   GLASS_PRESETS,
   MATERIAL_YOU_PALETTES,
+  UI_THEME_DEFINITIONS,
   getMaterialYouPalette,
+  getUiThemeDefinition,
 } from '../utils/scheduler';
 
 function getCurrentTimePasscode(): string {
@@ -261,6 +269,8 @@ export function LiquidGlassLabPanel({
   }>({ active: false, pointerId: -1, startX: 0, startY: 0, origX: 0, origY: 0 });
 
   const isMaterialYou = uiStyle === 'material-you';
+  const isLiquidGlass = uiStyle === 'liquid-glass';
+  const activeThemeDef = getUiThemeDefinition(uiStyle);
   const activeM3Palette = getMaterialYouPalette(materialYou.seed);
   const activeM3Tone = isDark ? activeM3Palette.dark : activeM3Palette.light;
 
@@ -286,6 +296,10 @@ export function LiquidGlassLabPanel({
   --m3-primary-container: ${activeM3Tone.primaryContainer};
   --m3-secondary-container: ${activeM3Tone.secondaryContainer};
 }`;
+    } else if (!isLiquidGlass) {
+      const preview = isDark ? activeThemeDef.darkPreview : activeThemeDef.lightPreview;
+      cssText = `/* ${activeThemeDef.name} (${isDark ? 'Dark' : 'Light'}) */
+/* data-ui="${activeThemeDef.id}" | surface=${preview[0]} | card=${preview[1]} | primary=${preview[2]} */`;
     } else {
       const bgColor = isDark
         ? `rgba(15, 23, 42, ${Math.min(0.88, Math.max(0.12, config.tintOpacity + 0.07)).toFixed(2)})`
@@ -308,7 +322,13 @@ export function LiquidGlassLabPanel({
     try {
       await navigator.clipboard.writeText(cssText);
       setCopiedCss(true);
-      onToast(isMaterialYou ? 'Copied Material You tokens' : 'Copied Liquid Glass CSS recipe');
+      onToast(
+        isMaterialYou
+          ? 'Copied Material You tokens'
+          : isLiquidGlass
+            ? 'Copied Liquid Glass CSS recipe'
+            : `Copied ${activeThemeDef.name} tokens`,
+      );
       window.setTimeout(() => setCopiedCss(false), 1600);
     } catch {
       onToast('Clipboard unavailable in this browser');
@@ -319,10 +339,14 @@ export function LiquidGlassLabPanel({
     if (isMaterialYou) {
       onChangeMaterialYou({ ...DEFAULT_MATERIAL_YOU_CONFIG });
       onToast('Restored Material You defaults');
-    } else {
+    } else if (isLiquidGlass) {
       onChange({ ...DEFAULT_GLASS_CONFIG });
       setLensOffset({ x: 0, y: 0 });
       onToast('Restored Diamond optical preset');
+    } else {
+      onChangeUiStyle('material-you');
+      onChangeMaterialYou({ ...DEFAULT_MATERIAL_YOU_CONFIG });
+      onToast('Restored default Material You theme');
     }
   };
 
@@ -373,15 +397,11 @@ export function LiquidGlassLabPanel({
               <Sparkles className="w-4 h-4 text-indigo-700 dark:text-indigo-300 shrink-0" />
             )}
             <h2 className="text-base font-extrabold tracking-tight">
-              {isMaterialYou
-                ? 'UI Theme Lab · Material You Studio'
-                : 'UI Theme Lab · Vitra Liquid Glass'}
+              UI Theme Lab · {activeThemeDef.name}
             </h2>
           </div>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-            {isMaterialYou
-              ? 'Switch design engines or customize Material Design 3 dynamic tonal palettes, radius, and elevation.'
-              : 'Switch design engines or tune live SVG optical refraction, backdrop dispersion, and surface tint.'}
+            {activeThemeDef.tagline}
           </p>
         </div>
 
@@ -396,7 +416,7 @@ export function LiquidGlassLabPanel({
             ) : (
               <Copy className="w-3.5 h-3.5" />
             )}
-            {isMaterialYou ? 'Copy tokens' : 'Copy CSS'}
+            {isLiquidGlass ? 'Copy CSS' : 'Copy tokens'}
           </button>
           <button
             type="button"
@@ -404,7 +424,7 @@ export function LiquidGlassLabPanel({
             className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            {isMaterialYou ? 'M3 default' : 'Diamond default'}
+            {isLiquidGlass ? 'Diamond default' : 'M3 default'}
           </button>
           <button
             type="button"
@@ -417,139 +437,86 @@ export function LiquidGlassLabPanel({
         </div>
       </div>
 
-      {/* Design System Switcher: Liquid Glass UI vs Material You UI */}
+      {/* Design System Switcher: All 5 Themes */}
       <div className="space-y-2.5">
         <div className="flex items-center justify-between gap-2 text-xs">
           <span className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
             <Layers className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-            Interface design system
+            Interface themes
           </span>
           <span className="text-slate-600 dark:text-slate-300">
             Active:{' '}
             <span className="font-bold text-slate-900 dark:text-white">
-              {isMaterialYou ? 'Material You UI' : 'Liquid Glass UI'}
+              {activeThemeDef.name}
             </span>
           </span>
         </div>
 
         <div
-          className="grid grid-cols-1 sm:grid-cols-2 gap-3"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5"
           role="radiogroup"
-          aria-label="Interface design system"
+          aria-label="Interface themes"
         >
-          {/* Liquid Glass UI Option */}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={!isMaterialYou}
-            onClick={() => {
-              if (isMaterialYou) {
-                onChangeUiStyle('liquid-glass');
-                onToast('Switched to Liquid Glass UI');
-              }
-            }}
-            className={`group rounded-2xl p-4 text-left transition-all cursor-pointer border ${
-              !isMaterialYou
-                ? 'border-indigo-600/60 bg-indigo-500/10 dark:border-indigo-400/60 dark:bg-indigo-500/18 shadow-sm'
-                : 'liquid-glass-inset hover:border-slate-900/25 dark:hover:border-white/25'
-            }`}
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span
-                  aria-hidden="true"
-                  className="w-10 h-10 rounded-xl shrink-0 border border-white/60 shadow-inner flex items-center justify-center"
-                  style={{
-                    background:
-                      'linear-gradient(135deg, rgba(165,180,252,0.85) 0%, rgba(255,255,255,0.72) 50%, rgba(240,171,252,0.82) 100%)',
-                  }}
-                >
-                  <Sparkles className="w-4 h-4 text-indigo-800" />
-                </span>
-                <div>
-                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    Liquid Glass UI
-                  </div>
-                  <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-                    Vitra Lab SVG refraction, prism backdrop, and specular bevels.
-                  </div>
-                </div>
-              </div>
-              <span
-                className={`mt-0.5 w-5 h-5 rounded-full flex items-center justify-center shrink-0 border transition-colors ${
-                  !isMaterialYou
-                    ? 'bg-indigo-600 border-indigo-600 text-white'
-                    : 'border-slate-400/50 dark:border-slate-500/60'
+          {UI_THEME_DEFINITIONS.map((themeDef) => {
+            const active = uiStyle === themeDef.id;
+            const preview: [string, string, string] =
+              themeDef.id === 'material-you'
+                ? isDark
+                  ? [
+                      activeM3Palette.dark.surface,
+                      activeM3Palette.dark.surfaceContainer,
+                      activeM3Palette.dark.primary,
+                    ]
+                  : [
+                      activeM3Palette.light.surface,
+                      activeM3Palette.light.surfaceContainer,
+                      activeM3Palette.light.primary,
+                    ]
+                : isDark
+                  ? themeDef.darkPreview
+                  : themeDef.lightPreview;
+
+            return (
+              <button
+                key={themeDef.id}
+                type="button"
+                role="radio"
+                aria-checked={active}
+                onClick={() => {
+                  if (!active) {
+                    onChangeUiStyle(themeDef.id);
+                    onToast(`Switched to ${themeDef.name}`);
+                  }
+                }}
+                className={`rounded-xl p-3 text-left transition-all cursor-pointer border flex flex-col justify-between gap-2 ${
+                  active
+                    ? 'liquid-glass-inset border-slate-900/40 dark:border-white/45 ring-1 ring-inset ring-slate-900/15 dark:ring-white/20'
+                    : 'liquid-glass-inset border-transparent hover:border-slate-900/20 dark:hover:border-white/20'
                 }`}
               >
-                {!isMaterialYou && <Check className="w-3 h-3" />}
-              </span>
-            </div>
-          </button>
-
-          {/* Material You UI Option */}
-          <button
-            type="button"
-            role="radio"
-            aria-checked={isMaterialYou}
-            onClick={() => {
-              if (!isMaterialYou) {
-                onChangeUiStyle('material-you');
-                onToast('Switched to Material You UI');
-              }
-            }}
-            className={`group rounded-2xl p-4 text-left transition-all cursor-pointer border ${
-              isMaterialYou
-                ? 'border-2 shadow-sm'
-                : 'liquid-glass-inset hover:border-slate-900/25 dark:hover:border-white/25'
-            }`}
-            style={
-              isMaterialYou
-                ? {
-                    borderColor: activeM3Tone.primary,
-                    backgroundColor: activeM3Tone.surfaceHigh,
-                  }
-                : undefined
-            }
-          >
-            <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <span
-                  aria-hidden="true"
-                  className="w-10 h-10 rounded-full shrink-0 overflow-hidden grid grid-cols-2 grid-rows-2 border border-black/10 dark:border-white/15"
-                >
-                  <span
-                    className="col-span-2"
-                    style={{ backgroundColor: activeM3Palette.swatches[0] }}
-                  />
-                  <span style={{ backgroundColor: activeM3Palette.swatches[1] }} />
-                  <span style={{ backgroundColor: activeM3Palette.swatches[2] }} />
-                </span>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1" aria-hidden="true">
+                    {preview.map((hex, idx) => (
+                      <span
+                        key={idx}
+                        className="w-3.5 h-3.5 rounded-sm border border-black/15 dark:border-white/20"
+                        style={{ backgroundColor: hex }}
+                      />
+                    ))}
+                  </span>
+                  {active && <Check className="w-3.5 h-3.5 ui-accent-text shrink-0" />}
+                </div>
                 <div>
-                  <div className="text-sm font-extrabold text-slate-900 dark:text-white">
-                    Material You UI
+                  <div className="text-xs font-extrabold text-slate-900 dark:text-white truncate">
+                    {themeDef.name}
                   </div>
-                  <div className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-                    Material Design 3 tonal surfaces, dynamic color seeds, and pillowy cards.
+                  <div className="mt-0.5 text-[11px] leading-snug text-slate-600 dark:text-slate-300 line-clamp-2">
+                    {themeDef.tagline}
                   </div>
                 </div>
-              </div>
-              <span
-                className="mt-0.5 w-5 h-5 rounded-full flex items-center justify-center shrink-0 border transition-colors"
-                style={
-                  isMaterialYou
-                    ? {
-                        backgroundColor: activeM3Tone.primary,
-                        borderColor: activeM3Tone.primary,
-                        color: activeM3Tone.onPrimary,
-                      }
-                    : { borderColor: 'rgba(148, 163, 184, 0.55)' }
-                }
-              >
-                {isMaterialYou && <Check className="w-3 h-3" />}
-              </span>
-            </div>
-          </button>
+              </button>
+            );
+          })}
         </div>
       </div>
 
@@ -737,8 +704,8 @@ export function LiquidGlassLabPanel({
                   <input
                     id="m3-radius"
                     type="range"
-                    min={16}
-                    max={32}
+                    min={10}
+                    max={28}
                     step={2}
                     value={materialYou.cornerRadius}
                     onChange={(e) =>
@@ -750,9 +717,9 @@ export function LiquidGlassLabPanel({
                     className="lab-slider"
                   />
                   <div className="flex justify-between font-mono text-[10px] text-slate-500 dark:text-slate-400 tabular-nums">
-                    <span>16px</span>
-                    <span>M3 Extra Large: 28px</span>
-                    <span>32px</span>
+                    <span>10px</span>
+                    <span>Default: 20px</span>
+                    <span>28px</span>
                   </div>
                 </div>
 
@@ -790,13 +757,112 @@ export function LiquidGlassLabPanel({
                     <span>100% Lifted</span>
                   </div>
                 </div>
+
+                {/* Material You Surface Contrast & Control Shape */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="rounded-xl liquid-glass-inset p-3 space-y-2">
+                    <span className="block text-xs font-bold text-slate-900 dark:text-white">
+                      Surface contrast
+                    </span>
+                    <div
+                      className="grid grid-cols-3 gap-1 p-1 ui-segmented ui-segmented-box"
+                      role="radiogroup"
+                      aria-label="Material You surface contrast"
+                    >
+                      {(
+                        [
+                          { id: 'standard', label: 'Standard' },
+                          { id: 'medium', label: 'Medium' },
+                          { id: 'high', label: 'High' },
+                        ] as { id: MaterialContrastMode; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={materialYou.contrast === opt.id}
+                          data-active={materialYou.contrast === opt.id}
+                          data-tone="primary"
+                          onClick={() =>
+                            onChangeMaterialYou({ ...materialYou, contrast: opt.id })
+                          }
+                          className="min-h-[32px] px-2 py-1 text-[11px] ui-segment whitespace-nowrap cursor-pointer"
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl liquid-glass-inset p-3 space-y-2">
+                    <span className="block text-xs font-bold text-slate-900 dark:text-white">
+                      Button &amp; nav shape
+                    </span>
+                    <div
+                      className="grid grid-cols-2 gap-1 p-1 ui-segmented ui-segmented-box"
+                      role="radiogroup"
+                      aria-label="Material You control shape"
+                    >
+                      {(
+                        [
+                          { id: 'rounded', label: 'Crisp Rounded' },
+                          { id: 'pill', label: 'M3 Pill' },
+                        ] as { id: MaterialControlShape; label: string }[]
+                      ).map((opt) => (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          role="radio"
+                          aria-checked={materialYou.controlShape === opt.id}
+                          data-active={materialYou.controlShape === opt.id}
+                          data-tone="primary"
+                          onClick={() =>
+                            onChangeMaterialYou({ ...materialYou, controlShape: opt.id })
+                          }
+                          className="min-h-[32px] px-2 py-1 text-[11px] ui-segment whitespace-nowrap cursor-pointer"
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
               </div>
 
               {/* Live M3 Token Readout */}
               <div className="rounded-xl liquid-glass-inset px-3.5 py-2.5 font-mono text-[11px] text-slate-700 dark:text-slate-200 overflow-x-auto lab-scroll whitespace-nowrap tabular-nums">
                 <span className="text-slate-500 dark:text-slate-400">m3-tokens: </span>
-                surface={activeM3Tone.surface} · container={activeM3Tone.surfaceContainer} · primary={activeM3Tone.primary}
+                surface={activeM3Tone.surface} · container={activeM3Tone.surfaceContainer} · primary={activeM3Tone.primary} · contrast={materialYou.contrast} · shape={materialYou.controlShape}
               </div>
+            </div>
+          </div>
+        </div>
+      ) : !isLiquidGlass ? (
+        /* Curated Studio Theme Preview (Editorial Paper, Nordic Slate, Obsidian Focus) */
+        <div className="pt-4 border-t border-slate-900/10 dark:border-white/12">
+          <div className="rounded-xl liquid-glass-inset p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                {activeThemeDef.name} active ({isDark ? 'Dark' : 'Light'})
+              </h3>
+              <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                {activeThemeDef.tagline}. Switch between Light and Dark mode in the sidebar to preview both studio palettes.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {(isDark ? activeThemeDef.darkPreview : activeThemeDef.lightPreview).map(
+                (hex, idx) => (
+                  <div key={idx} className="text-center">
+                    <div
+                      className="w-9 h-9 rounded-lg border border-black/15 dark:border-white/20"
+                      style={{ backgroundColor: hex }}
+                    />
+                    <span className="mt-1 block font-mono text-[10px] text-slate-500 dark:text-slate-400">
+                      {hex}
+                    </span>
+                  </div>
+                ),
+              )}
             </div>
           </div>
         </div>

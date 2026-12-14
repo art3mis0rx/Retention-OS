@@ -10,6 +10,7 @@ import {
   EyeOff,
   HardDrive,
   KeyRound,
+  Lock,
   LogOut,
   Minus,
   Moon,
@@ -81,6 +82,7 @@ interface SettingsViewProps {
     quotaKb: number | null;
     isDevAdmin: boolean;
   };
+  onOpenDeveloper?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -104,6 +106,7 @@ export function SettingsView({
   onClearAll,
   onLoadSample,
   cloudStorageInfo,
+  onOpenDeveloper,
   onToast,
 }: SettingsViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -318,15 +321,13 @@ export function SettingsView({
                   Appearance
                 </span>
                 <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
-                  {prefs.uiStyle === 'material-you'
-                    ? 'Switch between sunlit tonal light surfaces and deep Material You dark mode.'
-                    : 'Switch between bright luminous Diamond glass and deep obsidian dark mode.'}
+                  Switch between light and dark mode for comfortable day or night study.
                 </p>
               </div>
               <div
                 className="inline-flex items-center gap-1 p-1 ui-segmented shrink-0 self-start sm:self-auto"
                 role="radiogroup"
-                aria-label="Appearance theme"
+                aria-label="Color mode"
               >
                 <button
                   type="button"
@@ -353,73 +354,124 @@ export function SettingsView({
               </div>
             </div>
 
-            {/* Academic Stream */}
-            <div className="space-y-2 pt-4 border-t border-slate-900/10 dark:border-white/12">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                  Academic stream
-                </label>
-                <span className="text-[11px] font-semibold ui-accent-text">
-                  {activeStreamConfig.label}
-                </span>
-              </div>
-              <div
-                className="flex flex-wrap items-center gap-1.5 p-1.5 ui-segmented ui-segmented-box"
-                role="radiogroup"
-                aria-label="Academic stream"
-              >
-                {ALL_STREAMS.map((id) => {
-                  const cfg = getStreamConfig(id);
-                  const active = prefs.stream === id;
-                  return (
-                    <button
-                      key={id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      data-active={active}
-                      data-tone="primary"
-                      onClick={() => handleStreamSelect(id)}
-                      className="min-h-[36px] px-3 py-1.5 text-xs ui-segment whitespace-nowrap shrink-0 cursor-pointer"
-                    >
-                      {cfg.shortLabel}
-                    </button>
-                  );
-                })}
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                {activeStreamConfig.description}
-              </p>
-            </div>
+            {/* Academic Stream & Target Exam: Interactive for Developer, Locked Read-Only for Students */}
+            <div className="pt-4 border-t border-slate-900/10 dark:border-white/12 space-y-5">
+            {isDevAdmin ? (
+              <>
+                {/* Academic Stream */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      Academic stream (developer)
+                    </label>
+                    <span className="text-[11px] font-semibold ui-accent-text">
+                      {activeStreamConfig.label}
+                    </span>
+                  </div>
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 p-1.5 ui-segmented ui-segmented-box"
+                    role="radiogroup"
+                    aria-label="Academic stream"
+                  >
+                    {ALL_STREAMS.map((id) => {
+                      const cfg = getStreamConfig(id);
+                      const active = prefs.stream === id;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          data-active={active}
+                          data-tone="primary"
+                          onClick={() => handleStreamSelect(id)}
+                          className="min-h-[36px] px-3 py-1.5 text-xs ui-segment whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          {cfg.shortLabel}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {activeStreamConfig.description}
+                  </p>
+                </div>
 
-            {/* Target Exam (Filtered to Active Stream + Boards) */}
-            <div className="space-y-2 pt-4 border-t border-slate-900/10 dark:border-white/12">
-              <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
-                Target exam · {activeStreamConfig.shortLabel} &amp; Boards
-              </label>
-              <div
-                className="flex flex-wrap items-center gap-1.5 p-1.5 ui-segmented ui-segmented-box"
-                role="radiogroup"
-                aria-label="Target exam"
-              >
-                {streamExamOptions.map((option) => {
-                  const active = prefs.examTarget === option;
-                  return (
+                {/* Target Exam (Filtered to Active Stream + Boards) */}
+                <div className="space-y-2 pt-4 border-t border-slate-900/10 dark:border-white/12">
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Target exam · {activeStreamConfig.shortLabel} &amp; Boards
+                  </label>
+                  <div
+                    className="flex flex-wrap items-center gap-1.5 p-1.5 ui-segmented ui-segmented-box"
+                    role="radiogroup"
+                    aria-label="Target exam"
+                  >
+                    {streamExamOptions.map((option) => {
+                      const active = prefs.examTarget === option;
+                      return (
+                        <button
+                          key={option}
+                          type="button"
+                          role="radio"
+                          aria-checked={active}
+                          data-active={active}
+                          data-tone="primary"
+                          onClick={() => onUpdatePrefs({ examTarget: option })}
+                          className="min-h-[36px] px-3 py-1.5 text-xs ui-segment whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          {formatExamLabel(option)}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </>
+            ) : (
+              <div className="rounded-lg liquid-glass-inset p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <Lock className="w-4 h-4 ui-accent-text shrink-0 mt-0.5" />
+                    <div className="min-w-0">
+                      <p className="text-xs font-bold text-slate-900 dark:text-white">
+                        Academic stream &amp; target exam
+                      </p>
+                      <p className="mt-0.5 text-[11px] leading-relaxed text-slate-600 dark:text-slate-300">
+                        Locked after your first sign-in. Only the developer can update your assigned stream or target exam.
+                      </p>
+                    </div>
+                  </div>
+                  {onOpenDeveloper && (
                     <button
-                      key={option}
                       type="button"
-                      role="radio"
-                      aria-checked={active}
-                      data-active={active}
-                      data-tone="primary"
-                      onClick={() => onUpdatePrefs({ examTarget: option })}
-                      className="min-h-[36px] px-3 py-1.5 text-xs ui-segment whitespace-nowrap shrink-0 cursor-pointer"
+                      onClick={onOpenDeveloper}
+                      className="min-h-[34px] shrink-0 ui-btn-secondary px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
                     >
-                      {formatExamLabel(option)}
+                      Request change
                     </button>
-                  );
-                })}
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-slate-900/10 dark:border-white/10">
+                  <div className="rounded-lg bg-white/55 dark:bg-white/5 border border-slate-900/10 dark:border-white/10 px-3 py-2">
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Academic stream
+                    </div>
+                    <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
+                      {activeStreamConfig.label}
+                    </div>
+                  </div>
+                  <div className="rounded-lg bg-white/55 dark:bg-white/5 border border-slate-900/10 dark:border-white/10 px-3 py-2">
+                    <div className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                      Target exam
+                    </div>
+                    <div className="mt-0.5 text-sm font-bold text-slate-900 dark:text-white">
+                      {formatExamLabel(prefs.examTarget)}
+                    </div>
+                  </div>
+                </div>
               </div>
+            )}
             </div>
 
             {/* Target Exam Date */}

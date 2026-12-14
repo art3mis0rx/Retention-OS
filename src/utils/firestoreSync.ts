@@ -155,8 +155,16 @@ function sanitizeTheme(val: unknown): ThemeMode {
   return val === 'dark' ? 'dark' : 'light';
 }
 
+const VALID_UI_STYLES: UiStyle[] = [
+  'material-you',
+  'liquid-glass',
+  'paper-editorial',
+  'nordic-slate',
+  'obsidian-focus',
+];
+
 function sanitizeUiStyle(val: unknown): UiStyle {
-  return val === 'liquid-glass' ? 'liquid-glass' : 'material-you';
+  return VALID_UI_STYLES.includes(val as UiStyle) ? (val as UiStyle) : 'material-you';
 }
 
 export function sanitizeDocId(raw: string): string {
@@ -499,6 +507,7 @@ export async function migrateStateToCloud(
   user: User,
   state: AppState,
   createProfile: boolean,
+  allowStreamExamUpdate = true,
 ): Promise<void> {
   const uid = user.uid;
   const userPath = `users/${uid}`;
@@ -511,8 +520,12 @@ export async function migrateStateToCloud(
     } else {
       const snap = await getDoc(userRef);
       if (snap.exists()) {
-        const { uid: _u, ...updateFields } = buildUserProfilePayload(user, state, false);
+        const { uid: _u, stream: _s, examTarget: _e, ...safeFields } =
+          buildUserProfilePayload(user, state, false);
         void _u;
+        const updateFields = allowStreamExamUpdate
+          ? { ...safeFields, stream: _s, examTarget: _e }
+          : safeFields;
         await updateDoc(userRef, updateFields);
       } else {
         await setDoc(userRef, buildUserProfilePayload(user, state, true));
@@ -577,6 +590,7 @@ export async function clearAndReplaceCloudState(
   user: User,
   nextState: AppState,
   writeReplacement = true,
+  allowStreamExamUpdate = false,
 ): Promise<void> {
   const uid = user.uid;
 
@@ -608,7 +622,7 @@ export async function clearAndReplaceCloudState(
   }
 
   if (writeReplacement) {
-    await migrateStateToCloud(user, nextState, false);
+    await migrateStateToCloud(user, nextState, false, allowStreamExamUpdate);
   }
 }
 
@@ -639,25 +653,29 @@ export async function syncProfilePrefsInCloud(
   user: User,
   rt: string,
   prefs: AppState['prefs'],
+  allowStreamExamUpdate = false,
 ): Promise<void> {
   const path = `users/${user.uid}`;
   const stream = sanitizeStream(prefs.stream, prefs.examTarget);
+  const payload: Record<string, unknown> = {
+    email: clampStr(user.email, 254),
+    displayName: clampStr(user.displayName, 120),
+    reminderTime: sanitizeTimeHHMM(rt),
+    dailyGoal: clampInt(prefs.dailyGoal, 1, 100, DEFAULT_PREFS.dailyGoal),
+    defaultSubject: sanitizeSubject(prefs.defaultSubject),
+    backlogAutoPrompt: Boolean(prefs.backlogAutoPrompt),
+    replaySound: Boolean(prefs.replaySound),
+    examDate: sanitizeOptionalDate(prefs.examDate),
+    theme: sanitizeTheme(prefs.theme),
+    uiStyle: sanitizeUiStyle(prefs.uiStyle),
+    updatedAt: serverTimestamp(),
+  };
+  if (allowStreamExamUpdate) {
+    payload.stream = stream;
+    payload.examTarget = sanitizeExamTarget(prefs.examTarget);
+  }
   try {
-    await updateDoc(doc(db, 'users', user.uid), {
-      email: clampStr(user.email, 254),
-      displayName: clampStr(user.displayName, 120),
-      stream,
-      reminderTime: sanitizeTimeHHMM(rt),
-      dailyGoal: clampInt(prefs.dailyGoal, 1, 100, DEFAULT_PREFS.dailyGoal),
-      defaultSubject: sanitizeSubject(prefs.defaultSubject),
-      backlogAutoPrompt: Boolean(prefs.backlogAutoPrompt),
-      replaySound: Boolean(prefs.replaySound),
-      examTarget: sanitizeExamTarget(prefs.examTarget),
-      examDate: sanitizeOptionalDate(prefs.examDate),
-      theme: sanitizeTheme(prefs.theme),
-      uiStyle: sanitizeUiStyle(prefs.uiStyle),
-      updatedAt: serverTimestamp(),
-    });
+    await updateDoc(doc(db, 'users', user.uid), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }

@@ -181,9 +181,15 @@
         },
         "uiStyle": {
           "type": "string",
-          "description": "Active UI design language.",
-          "enum": ["liquid-glass", "material-you"],
-          "maxLength": 20
+          "description": "Active UI design language and theme style.",
+          "enum": [
+            "material-you",
+            "liquid-glass",
+            "paper-editorial",
+            "nordic-slate",
+            "obsidian-focus"
+          ],
+          "maxLength": 24
         },
         "conceptsTotal": {
           "type": "integer",

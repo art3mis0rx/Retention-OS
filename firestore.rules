@@ -116,7 +116,13 @@ service cloud.firestore {
     }
 
     function isValidUiStyle(val) {
-      return val is string && val.size() <= 20 && val in ['liquid-glass', 'material-you'];
+      return val is string && val.size() <= 24 && val in [
+        'material-you',
+        'liquid-glass',
+        'paper-editorial',
+        'nordic-slate',
+        'obsidian-focus'
+      ];
     }
 
     function isValidAccessStatus(val) {
@@ -738,10 +744,12 @@ service cloud.firestore {
           )
           ||
           // Tier 2: Approved owner with cloud storage access syncing progress, preferences, or restoring backup
+          // Note: Non-admin students CANNOT change stream or examTarget after initial sign-in.
           (
             isVerifiedOwner(userId)
             && incoming().uid == request.auth.uid
             && hasCloudStorageAccess(userId)
+            && (isAdmin() || !incoming().diff(existing()).affectedKeys().hasAny(['stream', 'examTarget']))
             && (
               // Action: Sync study progress, streak, summary metrics, and last-used metadata
               incoming().diff(existing()).affectedKeys().hasOnly([

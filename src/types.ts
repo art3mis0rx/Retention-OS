@@ -74,6 +74,7 @@ export type ViewId =
   | 'play'
   | 'formulas'
   | 'developer'
+  | 'about'
   | 'settings';
 
 export type AccessStatus = 'pending' | 'approved' | 'rejected' | 'blocked';
@@ -112,13 +113,34 @@ export interface DeveloperMessageRecord {
 }
 
 export type ThemeMode = 'light' | 'dark';
-export type UiStyle = 'liquid-glass' | 'material-you';
-export type MaterialSeedId = 'indigo' | 'sage' | 'terracotta' | 'ocean' | 'plum';
+export type UiStyle =
+  | 'material-you'
+  | 'liquid-glass'
+  | 'paper-editorial'
+  | 'nordic-slate'
+  | 'obsidian-focus';
+
+export type MaterialSeedId =
+  | 'terracotta'
+  | 'indigo'
+  | 'sage'
+  | 'ocean'
+  | 'plum'
+  | 'amber'
+  | 'crimson'
+  | 'cobalt'
+  | 'forest'
+  | 'monochrome';
+
+export type MaterialContrastMode = 'standard' | 'medium' | 'high';
+export type MaterialControlShape = 'rounded' | 'pill';
 
 export interface MaterialYouConfig {
   seed: MaterialSeedId;
-  cornerRadius: number; // 16 to 32 px (M3 default: 28)
+  cornerRadius: number; // 10 to 28 px (default: 20)
   tonalElevation: number; // 0 to 100 % (default: 60)
+  contrast: MaterialContrastMode; // default: 'standard'
+  controlShape: MaterialControlShape; // default: 'rounded'
 }
 
 export type GlassPresetId =
