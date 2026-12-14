@@ -27,6 +27,7 @@ import type {
   AppState,
   BacklogEntry,
   Concept,
+  DeveloperAnnouncementRecord,
   DrillItem,
   DrillSession,
   Mistake,
@@ -87,6 +88,7 @@ import { CalendarSyncModal } from './components/CalendarSyncModal';
 import { GoogleSignInButton } from './components/GoogleSignInButton';
 import { AuthAccessGate } from './components/AuthAccessGate';
 import { DeveloperView } from './components/DeveloperView';
+import { DeveloperAnnouncementModal } from './components/DeveloperAnnouncementModal';
 import { AboutView } from './components/AboutView';
 import {
   clearAccessToken,
@@ -110,6 +112,7 @@ import {
   isDeveloperAccount,
   loadOrInitializeUserCloudState,
   subscribeToMyAccessControl,
+  subscribeToStudentDeveloperAnnouncements,
   syncProfilePrefsInCloud,
   syncProfileStatsInCloud,
   updateConceptScheduleInCloud,
@@ -158,6 +161,8 @@ export default function App() {
   const [accessLoading, setAccessLoading] = useState(true);
   const [accessRecord, setAccessRecord] = useState<AccessControlRecord | null>(null);
   const [cloudHydratedUid, setCloudHydratedUid] = useState<string | null>(null);
+  const [devAnnouncements, setDevAnnouncements] = useState<DeveloperAnnouncementRecord[]>([]);
+  const [seenAnnouncementIds, setSeenAnnouncementIds] = useState<Set<string>>(() => new Set());
 
   const isDevAdmin = isDeveloperAccount(googleUser);
   const hasAppAccess = Boolean(
@@ -319,6 +324,108 @@ export default function App() {
     );
     return unsubscribe;
   }, [authReady, googleUser?.uid, isDevAdmin, handleCloudError]);
+
+  // Load seen developer announcement IDs per user from localStorage
+  useEffect(() => {
+    if (!googleUser?.uid || isDevAdmin) {
+      setSeenAnnouncementIds(new Set());
+      setDevAnnouncements([]);
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(`recall_seen_dev_ann_${googleUser.uid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setSeenAnnouncementIds(
+            new Set(parsed.filter((x): x is string => typeof x === 'string').slice(-200)),
+          );
+          return;
+        }
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    setSeenAnnouncementIds(new Set());
+  }, [googleUser?.uid, isDevAdmin]);
+
+  // Live subscription to active developer broadcasts & private personal messages
+  useEffect(() => {
+    if (!hasAppAccess || isDevAdmin || !googleUser?.uid) {
+      setDevAnnouncements([]);
+      return;
+    }
+    const studentStream = accessRecord?.stream || state.prefs.stream;
+    const unsubscribe = subscribeToStudentDeveloperAnnouncements(
+      googleUser.uid,
+      studentStream,
+      (records) => {
+        setDevAnnouncements(records);
+      },
+      () => {
+        // Non-blocking: ignore transient listener errors so study flow stays uninterrupted
+      },
+    );
+    return unsubscribe;
+  }, [hasAppAccess, isDevAdmin, googleUser?.uid, accessRecord?.stream, state.prefs.stream]);
+
+  const persistSeenAnnouncementIds = useCallback(
+    (nextSet: Set<string>) => {
+      if (!googleUser?.uid) return;
+      try {
+        const arr = Array.from(nextSet).slice(-200);
+        window.localStorage.setItem(
+          `recall_seen_dev_ann_${googleUser.uid}`,
+          JSON.stringify(arr),
+        );
+      } catch {
+        // Ignore storage write errors
+      }
+    },
+    [googleUser?.uid],
+  );
+
+  const markAnnouncementSeen = useCallback(
+    (id: string) => {
+      setSeenAnnouncementIds((prev) => {
+        if (prev.has(id)) return prev;
+        const next = new Set(prev);
+        next.add(id);
+        persistSeenAnnouncementIds(next);
+        return next;
+      });
+    },
+    [persistSeenAnnouncementIds],
+  );
+
+  const markAllAnnouncementsSeen = useCallback(() => {
+    setSeenAnnouncementIds((prev) => {
+      const next = new Set(prev);
+      devAnnouncements.forEach((a) => next.add(a.id));
+      persistSeenAnnouncementIds(next);
+      return next;
+    });
+  }, [devAnnouncements, persistSeenAnnouncementIds]);
+
+  const unseenAnnouncements = useMemo(() => {
+    if (isDevAdmin) return [];
+    const priorityRank: Record<DeveloperAnnouncementRecord['priority'], number> = {
+      urgent: 0,
+      important: 1,
+      info: 2,
+    };
+    return devAnnouncements
+      .filter((a) => !seenAnnouncementIds.has(a.id))
+      .sort((a, b) => {
+        // Personal messages surface before general broadcasts
+        const scopeDiff =
+          (a.targetScope === 'user' ? 0 : 1) - (b.targetScope === 'user' ? 0 : 1);
+        if (scopeDiff !== 0) return scopeDiff;
+        const prioDiff = priorityRank[a.priority] - priorityRank[b.priority];
+        if (prioDiff !== 0) return prioDiff;
+        return (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0);
+      });
+  }, [devAnnouncements, seenAnnouncementIds, isDevAdmin]);
 
   // Hydrate or migrate Firestore data once per approved authenticated user session
   useEffect(() => {
@@ -706,8 +813,10 @@ export default function App() {
   }, [toastMsg]);
 
   // First time entering the app each day: prompt for daily backlog check-in (when enabled in Settings)
+  // Wait until any unseen developer announcement/personal message popup has been acknowledged first.
   useEffect(() => {
     if (!hasAppAccess || !state.prefs.backlogAutoPrompt) return;
+    if (unseenAnnouncements.length > 0) return;
 
     const checkDailyBacklog = () => {
       const today = todayISO();
@@ -729,7 +838,13 @@ export default function App() {
       window.removeEventListener('focus', onVisibilityOrFocus);
       document.removeEventListener('visibilitychange', onVisibilityOrFocus);
     };
-  }, [hasAppAccess, state.prefs.backlogAutoPrompt, state.st.lb, activeModal]);
+  }, [
+    hasAppAccess,
+    state.prefs.backlogAutoPrompt,
+    state.st.lb,
+    activeModal,
+    unseenAnnouncements.length,
+  ]);
 
   const navigate = (nextView: ViewId) => {
     setView(nextView);
@@ -1467,7 +1582,11 @@ export default function App() {
             const Icon = item.icon;
             const isActive = !reviewSession && view === item.id;
             const itemLabel =
-              item.id === 'formulas' ? streamConfig.referenceNavLabel : item.label;
+              item.id === 'formulas'
+                ? streamConfig.referenceNavLabel
+                : item.id === 'developer' && unseenAnnouncements.length > 0
+                  ? `${item.label} (${unseenAnnouncements.length})`
+                  : item.label;
             return (
               <button
                 key={item.id}
@@ -1687,7 +1806,11 @@ export default function App() {
                 const Icon = item.icon;
                 const isActive = !reviewSession && view === item.id;
                 const itemLabel =
-                  item.id === 'formulas' ? streamConfig.referenceNavLabel : item.label;
+                  item.id === 'formulas'
+                    ? streamConfig.referenceNavLabel
+                    : item.id === 'developer' && unseenAnnouncements.length > 0
+                      ? `${item.label} (${unseenAnnouncements.length})`
+                      : item.label;
                 return (
                   <button
                     key={item.id}
@@ -1889,7 +2012,14 @@ export default function App() {
           ) : view === 'formulas' ? (
             <FormulaGuideView stream={state.prefs.stream} onToast={showToast} />
           ) : view === 'developer' ? (
-            <DeveloperView googleUser={googleUser} onToast={showToast} />
+            <DeveloperView
+              googleUser={googleUser}
+              onToast={showToast}
+              announcements={devAnnouncements}
+              seenAnnouncementIds={seenAnnouncementIds}
+              onMarkAnnouncementSeen={markAnnouncementSeen}
+              onMarkAllAnnouncementsSeen={markAllAnnouncementsSeen}
+            />
           ) : view === 'about' ? (
             <AboutView
               stream={state.prefs.stream}
@@ -2072,6 +2202,19 @@ export default function App() {
           onLoadSample={handleLoadSample}
           onClose={() => setActiveModal(null)}
           onToast={showToast}
+        />
+      )}
+
+      {/* Developer Broadcast & Personal Message Popup (shown first to students) */}
+      {!isDevAdmin && !activeModal && !reviewSession && unseenAnnouncements.length > 0 && (
+        <DeveloperAnnouncementModal
+          announcements={unseenAnnouncements}
+          onDismissOne={markAnnouncementSeen}
+          onDismissAll={markAllAnnouncementsSeen}
+          onOpenDeveloperTab={(id) => {
+            markAnnouncementSeen(id);
+            navigate('developer');
+          }}
         />
       )}
 

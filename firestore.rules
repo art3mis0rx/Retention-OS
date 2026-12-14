@@ -137,6 +137,14 @@ service cloud.firestore {
       return val is string && val.size() <= 16 && val in ['OPEN', 'REVIEWED', 'RESOLVED'];
     }
 
+    function isValidAnnouncementScope(val) {
+      return val is string && val.size() <= 16 && val in ['all', 'stream', 'user'];
+    }
+
+    function isValidAnnouncementPriority(val) {
+      return val is string && val.size() <= 16 && val in ['info', 'important', 'urgent'];
+    }
+
     function isValidOptBacklogCount(m, key) {
       return !(key in m) || (m[key] is int && m[key] >= 0 && m[key] <= 999);
     }
@@ -326,6 +334,71 @@ service cloud.firestore {
       && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
       && isValidMessageStatus(data.status)
       && data.adminReply is string && data.adminReply.size() <= 2000
+      && data.createdAt is timestamp
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidDeveloperAnnouncement(data) {
+      return data.keys().hasAll([
+        'senderUid',
+        'senderName',
+        'targetScope',
+        'targetStream',
+        'targetUid',
+        'targetName',
+        'targetEmail',
+        'priority',
+        'title',
+        'body',
+        'active',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'senderUid',
+        'senderName',
+        'targetScope',
+        'targetStream',
+        'targetUid',
+        'targetName',
+        'targetEmail',
+        'priority',
+        'title',
+        'body',
+        'active',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.senderUid)
+      && data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 120
+      && isValidAnnouncementScope(data.targetScope)
+      && (
+        (
+          data.targetScope == 'all'
+          && data.targetStream == ''
+          && data.targetUid == ''
+          && data.targetName == ''
+          && data.targetEmail == ''
+        )
+        || (
+          data.targetScope == 'stream'
+          && isValidStream(data.targetStream)
+          && data.targetUid == ''
+          && data.targetName == ''
+          && data.targetEmail == ''
+        )
+        || (
+          data.targetScope == 'user'
+          && data.targetStream == ''
+          && isValidId(data.targetUid)
+          && data.targetName is string && data.targetName.size() <= 120
+          && data.targetEmail is string && data.targetEmail.size() <= 254
+        )
+      )
+      && isValidAnnouncementPriority(data.priority)
+      && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+      && data.body is string && data.body.size() >= 1 && data.body.size() <= 2000
+      && data.active is bool
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -705,6 +778,65 @@ service cloud.firestore {
         (existing().ownerId == request.auth.uid && isApprovedUser(request.auth.uid))
         || isAdmin()
       );
+    }
+
+    // =========================================================================
+    // Collection Rules: /developerAnnouncements/{announcementId}
+    // Broadcasts (all / stream) & Private Personal Direct Messages from Developer
+    // =========================================================================
+    match /developerAnnouncements/{announcementId} {
+      // Strict PII & Privacy Guard: personal ('user') messages are ONLY readable by admin or targetUid
+      allow get: if isSignedIn() && isValidId(announcementId) && (
+        isAdmin()
+        || (
+          isApprovedUser(request.auth.uid)
+          && existing().active == true
+          && (
+            existing().targetScope == 'all'
+            || existing().targetScope == 'stream'
+            || (existing().targetScope == 'user' && existing().targetUid == request.auth.uid)
+          )
+        )
+      );
+
+      allow list: if isSignedIn() && (
+        isAdmin()
+        || (
+          isApprovedUser(request.auth.uid)
+          && existing().active == true
+          && (
+            existing().targetScope == 'all'
+            || existing().targetScope == 'stream'
+            || (existing().targetScope == 'user' && existing().targetUid == request.auth.uid)
+          )
+        )
+      );
+
+      allow create: if isAdmin()
+        && isValidId(announcementId)
+        && isValidDeveloperAnnouncement(incoming())
+        && incoming().senderUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isAdmin()
+        && isValidId(announcementId)
+        && isValidDeveloperAnnouncement(incoming())
+        && incoming().senderUid == existing().senderUid
+        && incoming().targetScope == existing().targetScope
+        && incoming().targetStream == existing().targetStream
+        && incoming().targetUid == existing().targetUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'active',
+          'priority',
+          'title',
+          'body',
+          'updatedAt'
+        ]);
+
+      allow delete: if isAdmin() && isValidId(announcementId);
     }
 
     // =========================================================================

@@ -1,16 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
+  AlertTriangle,
   Ban,
+  Bell,
   Bug,
   Check,
   CheckCircle2,
   Clock,
   Database,
+  Eye,
+  EyeOff,
   GraduationCap,
   HardDrive,
   Inbox,
   Lightbulb,
+  Mail,
+  Megaphone,
   MessageSquare,
   Pencil,
   RefreshCw,
@@ -27,6 +33,9 @@ import {
 import type {
   AccessControlRecord,
   AccessStatus,
+  DeveloperAnnouncementPriority,
+  DeveloperAnnouncementRecord,
+  DeveloperAnnouncementScope,
   DeveloperMessageRecord,
   DeveloperMessageStatus,
   DeveloperMessageType,
@@ -35,11 +44,14 @@ import type {
 } from '../types';
 import {
   DEFAULT_USER_STORAGE_QUOTA_KB,
+  createDeveloperAnnouncementByAdmin,
   deleteAllUserDataByDeveloper,
+  deleteDeveloperAnnouncementByAdmin,
   deleteDeveloperMessageInCloud,
   deleteUserMessagesByDeveloper,
   deleteUserStudyDataByDeveloper,
   fetchAllAccessControlsForDeveloper,
+  fetchAllDeveloperAnnouncementsForDeveloper,
   fetchAllDeveloperMessagesForDeveloper,
   fetchMyDeveloperMessages,
   formatBytesCompact,
@@ -47,6 +59,7 @@ import {
   formatStorageQuota,
   isDeveloperAccount,
   scanFirestoreStorageForDeveloper,
+  setDeveloperAnnouncementActiveByAdmin,
   setUserAccessStatusByDeveloper,
   submitDeveloperMessage,
   updateDeveloperMessageByAdmin,
@@ -67,13 +80,18 @@ import { DeveloperPerformancePanel } from './DeveloperPerformancePanel';
 interface DeveloperViewProps {
   googleUser: User;
   onToast: (msg: string) => void;
+  announcements?: DeveloperAnnouncementRecord[];
+  seenAnnouncementIds?: Set<string>;
+  onMarkAnnouncementSeen?: (id: string) => void;
+  onMarkAllAnnouncementsSeen?: () => void;
 }
 
-type AdminTab = 'access' | 'inbox' | 'performance' | 'storage';
+type AdminTab = 'access' | 'broadcasts' | 'inbox' | 'performance' | 'storage';
 type AccessFilter = 'pending' | 'approved' | 'blocked' | 'rejected' | 'all';
 type InboxTypeFilter = 'all' | DeveloperMessageType;
 type InboxStatusFilter = 'all' | DeveloperMessageStatus;
 type DeleteActionMode = 'study' | 'messages' | 'all';
+type AnnouncementListFilter = 'all' | 'broadcast' | 'personal';
 
 const STORAGE_QUOTA_PRESETS_KB: { label: string; kb: number }[] = [
   { label: '0 MB (Off)', kb: 0 },
@@ -134,25 +152,49 @@ function formatShortTime(ms: number | null): string {
   }
 }
 
-export function DeveloperView({ googleUser, onToast }: DeveloperViewProps) {
+export function DeveloperView({
+  googleUser,
+  onToast,
+  announcements = [],
+  seenAnnouncementIds,
+  onMarkAnnouncementSeen,
+  onMarkAllAnnouncementsSeen,
+}: DeveloperViewProps) {
   const isAdmin = isDeveloperAccount(googleUser);
 
   if (isAdmin) {
     return <DeveloperAdminHub googleUser={googleUser} onToast={onToast} />;
   }
 
-  return <StudentDeveloperSupportView googleUser={googleUser} onToast={onToast} />;
+  return (
+    <StudentDeveloperSupportView
+      googleUser={googleUser}
+      onToast={onToast}
+      announcements={announcements}
+      seenAnnouncementIds={seenAnnouncementIds}
+      onMarkAnnouncementSeen={onMarkAnnouncementSeen}
+      onMarkAllAnnouncementsSeen={onMarkAllAnnouncementsSeen}
+    />
+  );
 }
 
 // ============================================================================
-// Student View: Message Developer, Report a Bug, Suggest an Update
+// Student View: Announcements & Personal Messages + Support Composer
 // ============================================================================
 function StudentDeveloperSupportView({
   googleUser,
   onToast,
+  announcements,
+  seenAnnouncementIds,
+  onMarkAnnouncementSeen,
+  onMarkAllAnnouncementsSeen,
 }: {
   googleUser: User;
   onToast: (msg: string) => void;
+  announcements: DeveloperAnnouncementRecord[];
+  seenAnnouncementIds?: Set<string>;
+  onMarkAnnouncementSeen?: (id: string) => void;
+  onMarkAllAnnouncementsSeen?: () => void;
 }) {
   const [msgType, setMsgType] = useState<DeveloperMessageType>('message');
   const [title, setTitle] = useState('');
@@ -160,6 +202,29 @@ function StudentDeveloperSupportView({
   const [sending, setSending] = useState(false);
   const [myMessages, setMyMessages] = useState<DeveloperMessageRecord[]>([]);
   const [loadingList, setLoadingList] = useState(true);
+  const [noticeFilter, setNoticeFilter] = useState<AnnouncementListFilter>('all');
+
+  const personalNoticeCount = useMemo(
+    () => announcements.filter((a) => a.targetScope === 'user').length,
+    [announcements],
+  );
+  const broadcastNoticeCount = announcements.length - personalNoticeCount;
+  const unreadNoticeCount = useMemo(
+    () =>
+      seenAnnouncementIds
+        ? announcements.filter((a) => !seenAnnouncementIds.has(a.id)).length
+        : 0,
+    [announcements, seenAnnouncementIds],
+  );
+  const filteredAnnouncements = useMemo(
+    () =>
+      announcements.filter((a) => {
+        if (noticeFilter === 'personal') return a.targetScope === 'user';
+        if (noticeFilter === 'broadcast') return a.targetScope !== 'user';
+        return true;
+      }),
+    [announcements, noticeFilter],
+  );
 
   const loadMine = useCallback(async () => {
     setLoadingList(true);
@@ -226,9 +291,147 @@ function StudentDeveloperSupportView({
           Developer
         </h1>
         <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-          Message the developer directly, report a bug, request a stream or exam update, or suggest a new feature for Recall OS.
+          Read announcements and personal notes from the developer, or send feedback, bug reports, and update ideas.
         </p>
       </div>
+
+      {/* From the Developer: Permanent Broadcasts & Personal Direct Messages */}
+      <section className="liquid-glass p-5 sm:p-6 space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+              From the developer
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300">
+              All broadcast announcements and personal direct messages remain saved here after you close the popup.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {unreadNoticeCount > 0 && onMarkAllAnnouncementsSeen && (
+              <button
+                type="button"
+                onClick={onMarkAllAnnouncementsSeen}
+                className="min-h-[34px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                <Check className="w-3.5 h-3.5" />
+                Mark all read
+              </button>
+            )}
+            <div className="inline-flex p-1 gap-1 ui-segmented" role="tablist">
+              {(
+                [
+                  ['all', `All (${announcements.length})`],
+                  ['personal', `Personal (${personalNoticeCount})`],
+                  ['broadcast', `Broadcasts (${broadcastNoticeCount})`],
+                ] as [AnnouncementListFilter, string][]
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  type="button"
+                  role="tab"
+                  aria-selected={noticeFilter === key}
+                  data-active={noticeFilter === key}
+                  onClick={() => setNoticeFilter(key)}
+                  className="min-h-[34px] px-2.5 py-1 text-xs ui-segment whitespace-nowrap cursor-pointer"
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {filteredAnnouncements.length === 0 ? (
+          <div className="rounded-xl liquid-glass-inset p-6 text-center text-xs text-slate-600 dark:text-slate-300">
+            {noticeFilter === 'personal'
+              ? 'No personal messages from the developer yet.'
+              : noticeFilter === 'broadcast'
+                ? 'No broadcast announcements yet.'
+                : 'No announcements or personal messages from the developer yet.'}
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {filteredAnnouncements.map((ann) => {
+              const isPersonal = ann.targetScope === 'user';
+              const isUnread = seenAnnouncementIds ? !seenAnnouncementIds.has(ann.id) : false;
+              const streamLabel =
+                ann.targetScope === 'stream' && ann.targetStream
+                  ? getStreamConfig(ann.targetStream).shortLabel
+                  : '';
+              const ScopeIcon = isPersonal ? Mail : Megaphone;
+
+              return (
+                <article
+                  key={ann.id}
+                  className="rounded-xl liquid-glass-inset p-4 space-y-2"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0 space-y-1">
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-bold">
+                        <span className="inline-flex items-center gap-1 ui-accent-text">
+                          <ScopeIcon className="w-3.5 h-3.5 shrink-0" />
+                          {isPersonal
+                            ? 'Personal message'
+                            : streamLabel
+                              ? `${streamLabel} broadcast`
+                              : 'Broadcast'}
+                        </span>
+                        {ann.priority === 'urgent' && (
+                          <>
+                            <span className="text-slate-400">·</span>
+                            <span className="inline-flex items-center gap-1 text-rose-700 dark:text-rose-300">
+                              <AlertTriangle className="w-3 h-3" />
+                              Urgent
+                            </span>
+                          </>
+                        )}
+                        {ann.priority === 'important' && (
+                          <>
+                            <span className="text-slate-400">·</span>
+                            <span className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-300">
+                              <Bell className="w-3 h-3" />
+                              Important
+                            </span>
+                          </>
+                        )}
+                        {isUnread && (
+                          <>
+                            <span className="text-slate-400">·</span>
+                            <span className="text-emerald-700 dark:text-emerald-300">New</span>
+                          </>
+                        )}
+                        <span className="text-slate-400">·</span>
+                        <span className="font-normal text-slate-500 dark:text-slate-400">
+                          {formatShortTime(ann.createdAtMs)}
+                        </span>
+                      </div>
+                      <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white">
+                        {ann.title}
+                      </h3>
+                    </div>
+
+                    {isUnread && onMarkAnnouncementSeen && (
+                      <button
+                        type="button"
+                        onClick={() => onMarkAnnouncementSeen(ann.id)}
+                        className="min-h-[32px] inline-flex items-center gap-1 ui-btn-secondary px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                      >
+                        <Check className="w-3 h-3" />
+                        Mark read
+                      </button>
+                    )}
+                  </div>
+
+                  <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-relaxed break-words">
+                    {ann.body}
+                  </p>
+                </article>
+              );
+            })}
+          </div>
+        )}
+      </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Composer Card */}
@@ -446,6 +649,23 @@ function DeveloperAdminHub({
   const [draftQuotaMb, setDraftQuotaMb] = useState<string>('5');
   const [savingQuotaUid, setSavingQuotaUid] = useState<string | null>(null);
 
+  // Broadcast & Personal Direct Message state
+  const [announcements, setAnnouncements] = useState<DeveloperAnnouncementRecord[]>([]);
+  const [loadingAnnouncements, setLoadingAnnouncements] = useState(true);
+  const [announcementFilter, setAnnouncementFilter] =
+    useState<AnnouncementListFilter>('all');
+  const [broadcastScope, setBroadcastScope] =
+    useState<DeveloperAnnouncementScope>('all');
+  const [broadcastStream, setBroadcastStream] = useState<StreamId>('science-pcm');
+  const [broadcastTargetUid, setBroadcastTargetUid] = useState<string>('');
+  const [broadcastStudentQuery, setBroadcastStudentQuery] = useState<string>('');
+  const [broadcastPriority, setBroadcastPriority] =
+    useState<DeveloperAnnouncementPriority>('info');
+  const [broadcastTitle, setBroadcastTitle] = useState('');
+  const [broadcastBody, setBroadcastBody] = useState('');
+  const [sendingBroadcast, setSendingBroadcast] = useState(false);
+  const [busyAnnouncementId, setBusyAnnouncementId] = useState<string | null>(null);
+
   const loadAccess = useCallback(async () => {
     setLoadingAccess(true);
     try {
@@ -498,10 +718,23 @@ function DeveloperAdminHub({
     [onToast],
   );
 
+  const loadAnnouncements = useCallback(async () => {
+    setLoadingAnnouncements(true);
+    try {
+      const list = await fetchAllDeveloperAnnouncementsForDeveloper(150);
+      setAnnouncements(list);
+    } catch {
+      onToast('Could not load sent announcements');
+    } finally {
+      setLoadingAnnouncements(false);
+    }
+  }, [onToast]);
+
   useEffect(() => {
     void loadAccess();
     void loadInbox();
-  }, [loadAccess, loadInbox]);
+    void loadAnnouncements();
+  }, [loadAccess, loadInbox, loadAnnouncements]);
 
   useEffect(() => {
     if (activeTab === 'storage' && !storageSummary && !loadingStorage) {
@@ -570,6 +803,35 @@ function DeveloperAdminHub({
       );
     });
   }, [storageSummary, storageSearch]);
+
+  const studentRecipients = useMemo(() => {
+    const q = broadcastStudentQuery.trim().toLowerCase();
+    return accessRecords
+      .filter((r) => r.uid !== googleUser.uid)
+      .filter((r) => {
+        if (!q) return true;
+        return (
+          r.displayName.toLowerCase().includes(q) ||
+          r.email.toLowerCase().includes(q) ||
+          getStreamConfig(r.stream).label.toLowerCase().includes(q) ||
+          formatExamLabel(r.examTarget).toLowerCase().includes(q)
+        );
+      })
+      .sort((a, b) => a.displayName.localeCompare(b.displayName));
+  }, [accessRecords, broadcastStudentQuery, googleUser.uid]);
+
+  const selectedRecipient = useMemo(
+    () => accessRecords.find((r) => r.uid === broadcastTargetUid) || null,
+    [accessRecords, broadcastTargetUid],
+  );
+
+  const filteredAnnouncementsAdmin = useMemo(() => {
+    return announcements.filter((a) => {
+      if (announcementFilter === 'personal') return a.targetScope === 'user';
+      if (announcementFilter === 'broadcast') return a.targetScope !== 'user';
+      return true;
+    });
+  }, [announcements, announcementFilter]);
 
   const handleSetStatus = async (
     target: {
@@ -786,6 +1048,83 @@ function DeveloperAdminHub({
     }
   };
 
+  const openPersonalComposerForStudent = (rec: AccessControlRecord) => {
+    setBroadcastScope('user');
+    setBroadcastTargetUid(rec.uid);
+    setBroadcastStudentQuery('');
+    setActiveTab('broadcasts');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handlePublishAnnouncement = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!broadcastTitle.trim() || !broadcastBody.trim()) {
+      onToast('Enter both a title and a message');
+      return;
+    }
+    if (broadcastScope === 'user' && !selectedRecipient) {
+      onToast('Select a student to receive this personal message');
+      return;
+    }
+    setSendingBroadcast(true);
+    try {
+      await createDeveloperAnnouncementByAdmin(googleUser, {
+        targetScope: broadcastScope,
+        targetStream: broadcastScope === 'stream' ? broadcastStream : '',
+        targetUid: broadcastScope === 'user' ? selectedRecipient?.uid : '',
+        targetName: broadcastScope === 'user' ? selectedRecipient?.displayName : '',
+        targetEmail: broadcastScope === 'user' ? selectedRecipient?.email : '',
+        priority: broadcastPriority,
+        title: broadcastTitle.trim(),
+        body: broadcastBody.trim(),
+      });
+      setBroadcastTitle('');
+      setBroadcastBody('');
+      onToast(
+        broadcastScope === 'user'
+          ? `Personal message sent to ${selectedRecipient?.displayName || 'student'}`
+          : broadcastScope === 'stream'
+            ? `Broadcast sent to ${getStreamConfig(broadcastStream).shortLabel} students`
+            : 'Broadcast sent to all students',
+      );
+      await loadAnnouncements();
+    } catch (err) {
+      onToast(
+        err instanceof Error ? err.message : 'Could not publish announcement right now',
+      );
+    } finally {
+      setSendingBroadcast(false);
+    }
+  };
+
+  const handleToggleAnnouncementActive = async (ann: DeveloperAnnouncementRecord) => {
+    setBusyAnnouncementId(ann.id);
+    try {
+      await setDeveloperAnnouncementActiveByAdmin(ann.id, !ann.active);
+      setAnnouncements((prev) =>
+        prev.map((a) => (a.id === ann.id ? { ...a, active: !ann.active } : a)),
+      );
+      onToast(ann.active ? 'Announcement hidden from students' : 'Announcement reactivated');
+    } catch {
+      onToast('Could not update announcement visibility');
+    } finally {
+      setBusyAnnouncementId(null);
+    }
+  };
+
+  const handleDeleteAnnouncement = async (annId: string) => {
+    setBusyAnnouncementId(annId);
+    try {
+      await deleteDeveloperAnnouncementByAdmin(annId);
+      setAnnouncements((prev) => prev.filter((a) => a.id !== annId));
+      onToast('Announcement deleted');
+    } catch {
+      onToast('Could not delete announcement');
+    } finally {
+      setBusyAnnouncementId(null);
+    }
+  };
+
   return (
     <div className="space-y-6">
       {/* Header & Main Section Tabs */}
@@ -799,7 +1138,7 @@ function DeveloperAdminHub({
               Developer Hub
             </h1>
             <p className="mt-0.5 text-sm text-slate-600 dark:text-slate-300">
-              Approve or block students, adjust stream &amp; exam targets, reply to messages, monitor performance, and manage Firebase storage.
+              Approve or block students, send broadcasts or personal messages, adjust stream &amp; exam targets, reply to messages, monitor performance, and manage Firebase storage.
             </p>
           </div>
         </div>
@@ -815,6 +1154,17 @@ function DeveloperAdminHub({
           >
             <UserCheck className="w-3.5 h-3.5" />
             Access {accessCounts.pending > 0 ? `(${accessCounts.pending})` : ''}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === 'broadcasts'}
+            data-active={activeTab === 'broadcasts'}
+            onClick={() => setActiveTab('broadcasts')}
+            className="min-h-[38px] inline-flex items-center gap-1.5 px-3 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+          >
+            <Megaphone className="w-3.5 h-3.5" />
+            Broadcasts
           </button>
           <button
             type="button"
@@ -994,6 +1344,16 @@ function DeveloperAdminHub({
 
                       {/* Quick Action Buttons */}
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => openPersonalComposerForStudent(rec)}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          <Mail className="w-3.5 h-3.5" />
+                          Message
+                        </button>
+
                         <button
                           type="button"
                           disabled={isBusy || isSavingQuota}
@@ -1872,6 +2232,383 @@ function DeveloperAdminHub({
             </>
           ) : null}
         </section>
+      )}
+
+      {/* TAB: BROADCAST ANNOUNCEMENTS & PERSONAL DIRECT MESSAGES */}
+      {activeTab === 'broadcasts' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Composer */}
+          <section className="lg:col-span-5 liquid-glass p-5 sm:p-6 space-y-5">
+            <div>
+              <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                Send announcement or personal note
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+                Pops up first for targeted students (live if online, or next sign-in) and stays saved in their Developer tab.
+              </p>
+            </div>
+
+            <form onSubmit={(e) => void handlePublishAnnouncement(e)} className="space-y-4">
+              {/* Audience Scope */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Audience
+                </label>
+                <div className="grid grid-cols-3 gap-1 p-1 ui-segmented" role="radiogroup">
+                  {(
+                    [
+                      ['all', 'All students', Megaphone],
+                      ['stream', 'By stream', GraduationCap],
+                      ['user', 'Personal', Mail],
+                    ] as [
+                      DeveloperAnnouncementScope,
+                      string,
+                      React.ComponentType<{ className?: string }>,
+                    ][]
+                  ).map(([scopeKey, label, ScopeIcon]) => (
+                    <button
+                      key={scopeKey}
+                      type="button"
+                      role="radio"
+                      aria-checked={broadcastScope === scopeKey}
+                      data-active={broadcastScope === scopeKey}
+                      onClick={() => setBroadcastScope(scopeKey)}
+                      className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-2 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+                    >
+                      <ScopeIcon className="w-3.5 h-3.5 shrink-0" />
+                      <span>{label}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Stream Picker */}
+              {broadcastScope === 'stream' && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="broadcast-stream-select"
+                    className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                  >
+                    Target academic stream
+                  </label>
+                  <select
+                    id="broadcast-stream-select"
+                    value={broadcastStream}
+                    onChange={(e) => setBroadcastStream(e.target.value as StreamId)}
+                    className="w-full min-h-[42px] px-3 py-2 text-xs font-semibold ui-input cursor-pointer"
+                  >
+                    {ALL_STREAMS.map((id) => (
+                      <option key={id} value={id}>
+                        {getStreamConfig(id).label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Specific Student Picker */}
+              {broadcastScope === 'user' && (
+                <div className="space-y-2">
+                  <label
+                    htmlFor="broadcast-student-select"
+                    className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                  >
+                    Student recipient (strictly private)
+                  </label>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      type="text"
+                      value={broadcastStudentQuery}
+                      onChange={(e) => setBroadcastStudentQuery(e.target.value)}
+                      placeholder="Filter students by name, email, or stream..."
+                      className="w-full min-h-[38px] pl-9 pr-3 py-1.5 text-xs ui-input"
+                    />
+                  </div>
+                  <select
+                    id="broadcast-student-select"
+                    value={broadcastTargetUid}
+                    onChange={(e) => setBroadcastTargetUid(e.target.value)}
+                    className="w-full min-h-[42px] px-3 py-2 text-xs font-semibold ui-input cursor-pointer"
+                  >
+                    <option value="">
+                      {studentRecipients.length === 0
+                        ? 'No matching students found'
+                        : 'Select a student...'}
+                    </option>
+                    {studentRecipients.map((r) => (
+                      <option key={r.uid} value={r.uid}>
+                        {r.displayName} ({r.email || r.uid}) · {getStreamConfig(r.stream).shortLabel}
+                      </option>
+                    ))}
+                  </select>
+                  {selectedRecipient && (
+                    <p className="text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                      Only{' '}
+                      <strong className="text-slate-900 dark:text-white">
+                        {selectedRecipient.displayName}
+                      </strong>{' '}
+                      ({selectedRecipient.email}) can read this message.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {/* Priority */}
+              <div className="space-y-1.5">
+                <label className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                  Priority
+                </label>
+                <div className="grid grid-cols-3 gap-1 p-1 ui-segmented" role="radiogroup">
+                  {(
+                    [
+                      ['info', 'Info'],
+                      ['important', 'Important'],
+                      ['urgent', 'Urgent'],
+                    ] as [DeveloperAnnouncementPriority, string][]
+                  ).map(([pKey, label]) => (
+                    <button
+                      key={pKey}
+                      type="button"
+                      role="radio"
+                      aria-checked={broadcastPriority === pKey}
+                      data-active={broadcastPriority === pKey}
+                      onClick={() => setBroadcastPriority(pKey)}
+                      className="min-h-[36px] px-2.5 py-1.5 text-xs ui-segment whitespace-nowrap cursor-pointer"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Title */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="broadcast-title-input"
+                  className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  Title
+                </label>
+                <input
+                  id="broadcast-title-input"
+                  type="text"
+                  required
+                  maxLength={160}
+                  value={broadcastTitle}
+                  onChange={(e) => setBroadcastTitle(e.target.value)}
+                  placeholder={
+                    broadcastScope === 'user'
+                      ? 'e.g. Quick note about your stream update'
+                      : 'e.g. New Sunday drill update & exam countdown'
+                  }
+                  className="w-full min-h-[42px] px-3.5 py-2 text-sm ui-input"
+                />
+              </div>
+
+              {/* Message Body */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="broadcast-body-input"
+                  className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  Message
+                </label>
+                <textarea
+                  id="broadcast-body-input"
+                  rows={5}
+                  required
+                  maxLength={2000}
+                  value={broadcastBody}
+                  onChange={(e) => setBroadcastBody(e.target.value)}
+                  placeholder="Write your announcement or personal message..."
+                  className="w-full px-3.5 py-2.5 text-sm ui-input resize-y"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={sendingBroadcast}
+                className="w-full min-h-[46px] inline-flex items-center justify-center gap-2 ui-btn-primary px-4 py-2.5 text-sm font-bold cursor-pointer disabled:opacity-60"
+              >
+                <Send className="w-4 h-4" />
+                {sendingBroadcast
+                  ? 'Sending...'
+                  : broadcastScope === 'user'
+                    ? 'Send personal message'
+                    : broadcastScope === 'stream'
+                      ? `Broadcast to ${getStreamConfig(broadcastStream).shortLabel}`
+                      : 'Send broadcast to all'}
+              </button>
+            </form>
+          </section>
+
+          {/* Sent Announcements & Personal Messages History */}
+          <section className="lg:col-span-7 liquid-glass p-5 sm:p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-bold text-slate-900 dark:text-white">
+                  Sent announcements &amp; direct messages
+                </h2>
+                <p className="text-xs text-slate-600 dark:text-slate-300">
+                  Hide or remove notices anytime to stop showing them to students.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="inline-flex p-1 gap-1 ui-segmented" role="tablist">
+                  {(
+                    [
+                      ['all', `All (${announcements.length})`],
+                      [
+                        'broadcast',
+                        `Broadcasts (${announcements.filter((a) => a.targetScope !== 'user').length})`,
+                      ],
+                      [
+                        'personal',
+                        `Personal (${announcements.filter((a) => a.targetScope === 'user').length})`,
+                      ],
+                    ] as [AnnouncementListFilter, string][]
+                  ).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      role="tab"
+                      aria-selected={announcementFilter === key}
+                      data-active={announcementFilter === key}
+                      onClick={() => setAnnouncementFilter(key)}
+                      className="min-h-[34px] px-2.5 py-1 text-xs ui-segment whitespace-nowrap cursor-pointer"
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => void loadAnnouncements()}
+                  disabled={loadingAnnouncements}
+                  className="min-h-[34px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 py-1 text-xs font-semibold cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${loadingAnnouncements ? 'animate-spin' : ''}`}
+                  />
+                  Refresh
+                </button>
+              </div>
+            </div>
+
+            {loadingAnnouncements ? (
+              <div className="rounded-xl liquid-glass-inset p-8 text-center text-xs text-slate-600 dark:text-slate-300">
+                Loading sent notices...
+              </div>
+            ) : filteredAnnouncementsAdmin.length === 0 ? (
+              <div className="rounded-xl liquid-glass-inset p-8 text-center text-xs text-slate-600 dark:text-slate-300">
+                No announcements or personal messages sent yet.
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {filteredAnnouncementsAdmin.map((ann) => {
+                  const isBusy = busyAnnouncementId === ann.id;
+                  const isPersonal = ann.targetScope === 'user';
+                  const ScopeIcon = isPersonal ? Mail : Megaphone;
+                  const recipientSummary = isPersonal
+                    ? `Personal → ${ann.targetName || 'Student'}${ann.targetEmail ? ` (${ann.targetEmail})` : ''}`
+                    : ann.targetScope === 'stream' && ann.targetStream
+                      ? `Stream → ${getStreamConfig(ann.targetStream).label}`
+                      : 'All approved students';
+
+                  return (
+                    <div
+                      key={ann.id}
+                      className={`rounded-xl liquid-glass-inset p-4 space-y-2.5 transition-opacity ${
+                        ann.active ? '' : 'opacity-65'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2.5">
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] font-bold">
+                            <span className="inline-flex items-center gap-1 ui-accent-text">
+                              <ScopeIcon className="w-3.5 h-3.5 shrink-0" />
+                              {recipientSummary}
+                            </span>
+                            <span className="text-slate-400">·</span>
+                            <span
+                              className={
+                                ann.priority === 'urgent'
+                                  ? 'text-rose-700 dark:text-rose-300'
+                                  : ann.priority === 'important'
+                                    ? 'text-amber-700 dark:text-amber-300'
+                                    : 'text-slate-600 dark:text-slate-300'
+                              }
+                            >
+                              {ann.priority === 'urgent'
+                                ? 'Urgent'
+                                : ann.priority === 'important'
+                                  ? 'Important'
+                                  : 'Info'}
+                            </span>
+                            <span className="text-slate-400">·</span>
+                            <span
+                              className={
+                                ann.active
+                                  ? 'text-emerald-700 dark:text-emerald-300'
+                                  : 'text-slate-500 dark:text-slate-400'
+                              }
+                            >
+                              {ann.active ? 'Live' : 'Hidden'}
+                            </span>
+                            <span className="text-slate-400">·</span>
+                            <span className="font-normal text-slate-500 dark:text-slate-400">
+                              {formatShortTime(ann.createdAtMs)}
+                            </span>
+                          </div>
+                          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                            {ann.title}
+                          </h3>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleToggleAnnouncementActive(ann)}
+                            className="min-h-[34px] inline-flex items-center gap-1.5 ui-btn-secondary px-2.5 py-1 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                          >
+                            {ann.active ? (
+                              <>
+                                <EyeOff className="w-3.5 h-3.5" />
+                                Hide
+                              </>
+                            ) : (
+                              <>
+                                <Eye className="w-3.5 h-3.5" />
+                                Show
+                              </>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleDeleteAnnouncement(ann.id)}
+                            aria-label="Delete announcement"
+                            className="min-h-[34px] min-w-[34px] flex items-center justify-center ui-icon-btn text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 cursor-pointer disabled:opacity-50"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <p className="text-xs text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-relaxed break-words">
+                        {ann.body}
+                      </p>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
       )}
     </div>
   );

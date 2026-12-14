@@ -112,6 +112,26 @@ export interface DeveloperMessageRecord {
   updatedAtMs: number | null;
 }
 
+export type DeveloperAnnouncementScope = 'all' | 'stream' | 'user';
+export type DeveloperAnnouncementPriority = 'info' | 'important' | 'urgent';
+
+export interface DeveloperAnnouncementRecord {
+  id: string;
+  senderUid: string;
+  senderName: string;
+  targetScope: DeveloperAnnouncementScope;
+  targetStream: StreamId | '';
+  targetUid: string;
+  targetName: string;
+  targetEmail: string;
+  priority: DeveloperAnnouncementPriority;
+  title: string;
+  body: string;
+  active: boolean;
+  createdAtMs: number | null;
+  updatedAtMs: number | null;
+}
+
 export type ThemeMode = 'light' | 'dark';
 export type UiStyle =
   | 'material-you'

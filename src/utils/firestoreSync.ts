@@ -22,6 +22,9 @@ import type {
   AppState,
   BacklogEntry,
   Concept,
+  DeveloperAnnouncementPriority,
+  DeveloperAnnouncementRecord,
+  DeveloperAnnouncementScope,
   DeveloperMessageRecord,
   DeveloperMessageStatus,
   DeveloperMessageType,
@@ -1438,6 +1441,260 @@ export async function deleteDeveloperMessageInCloud(messageId: string): Promise<
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+// ============================================================================
+// Developer Broadcast Announcements & Personal Direct Messages
+// ============================================================================
+
+const ANNOUNCEMENT_SCOPES: DeveloperAnnouncementScope[] = ['all', 'stream', 'user'];
+const ANNOUNCEMENT_PRIORITIES: DeveloperAnnouncementPriority[] = [
+  'info',
+  'important',
+  'urgent',
+];
+
+function sanitizeAnnouncementScope(val: unknown): DeveloperAnnouncementScope {
+  return ANNOUNCEMENT_SCOPES.includes(val as DeveloperAnnouncementScope)
+    ? (val as DeveloperAnnouncementScope)
+    : 'all';
+}
+
+function sanitizeAnnouncementPriority(val: unknown): DeveloperAnnouncementPriority {
+  return ANNOUNCEMENT_PRIORITIES.includes(val as DeveloperAnnouncementPriority)
+    ? (val as DeveloperAnnouncementPriority)
+    : 'info';
+}
+
+function parseDeveloperAnnouncementDoc(
+  id: string,
+  data: Record<string, unknown>,
+): DeveloperAnnouncementRecord {
+  const targetScope = sanitizeAnnouncementScope(data.targetScope);
+  const rawStream = typeof data.targetStream === 'string' ? data.targetStream : '';
+  const targetStream: StreamId | '' =
+    targetScope === 'stream' && isValidStreamId(rawStream) ? rawStream : '';
+
+  return {
+    id,
+    senderUid: clampStr(data.senderUid, 128),
+    senderName: clampNonEmpty(data.senderName, 'Developer', 120),
+    targetScope,
+    targetStream,
+    targetUid: targetScope === 'user' ? clampStr(data.targetUid, 128) : '',
+    targetName: targetScope === 'user' ? clampStr(data.targetName, 120) : '',
+    targetEmail: targetScope === 'user' ? clampStr(data.targetEmail, 254) : '',
+    priority: sanitizeAnnouncementPriority(data.priority),
+    title: clampNonEmpty(data.title, 'Developer notice', 160),
+    body: clampNonEmpty(data.body, '', 2000),
+    active: data.active !== false,
+    createdAtMs: parseTimestampMs(data.createdAt),
+    updatedAtMs: parseTimestampMs(data.updatedAt),
+  };
+}
+
+export async function createDeveloperAnnouncementByAdmin(
+  adminUser: User,
+  payload: {
+    targetScope: DeveloperAnnouncementScope;
+    targetStream?: StreamId | '';
+    targetUid?: string;
+    targetName?: string;
+    targetEmail?: string;
+    priority: DeveloperAnnouncementPriority;
+    title: string;
+    body: string;
+  },
+): Promise<string> {
+  const annId = sanitizeDocId(
+    `ann_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+  );
+  const path = `developerAnnouncements/${annId}`;
+  const scope = sanitizeAnnouncementScope(payload.targetScope);
+  const targetStream =
+    scope === 'stream' && isValidStreamId(payload.targetStream)
+      ? payload.targetStream
+      : '';
+  const targetUid = scope === 'user' ? sanitizeDocId(payload.targetUid || '') : '';
+
+  if (scope === 'stream' && !targetStream) {
+    throw new Error('Select a valid academic stream for this broadcast.');
+  }
+  if (scope === 'user' && !payload.targetUid?.trim()) {
+    throw new Error('Select a student recipient for this personal message.');
+  }
+
+  try {
+    await setDoc(doc(db, 'developerAnnouncements', annId), {
+      senderUid: adminUser.uid,
+      senderName: clampNonEmpty(adminUser.displayName, 'Developer', 120),
+      targetScope: scope,
+      targetStream,
+      targetUid,
+      targetName: scope === 'user' ? clampStr(payload.targetName, 120) : '',
+      targetEmail: scope === 'user' ? clampStr(payload.targetEmail, 254) : '',
+      priority: sanitizeAnnouncementPriority(payload.priority),
+      title: clampNonEmpty(payload.title, 'Developer announcement', 160),
+      body: clampNonEmpty(payload.body, 'No details provided', 2000),
+      active: true,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    return annId;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function fetchAllDeveloperAnnouncementsForDeveloper(
+  maxCount = 150,
+): Promise<DeveloperAnnouncementRecord[]> {
+  const safeLimit = clampInt(maxCount, 1, 300, 150);
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'developerAnnouncements'), limit(safeLimit)),
+    );
+    return snap.docs
+      .map((docSnap) =>
+        parseDeveloperAnnouncementDoc(
+          docSnap.id,
+          docSnap.data() as Record<string, unknown>,
+        ),
+      )
+      .sort((a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'developerAnnouncements');
+  }
+}
+
+export async function setDeveloperAnnouncementActiveByAdmin(
+  announcementId: string,
+  active: boolean,
+): Promise<void> {
+  const safeId = sanitizeDocId(announcementId);
+  const path = `developerAnnouncements/${safeId}`;
+  try {
+    await updateDoc(doc(db, 'developerAnnouncements', safeId), {
+      active: Boolean(active),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteDeveloperAnnouncementByAdmin(
+  announcementId: string,
+): Promise<void> {
+  const safeId = sanitizeDocId(announcementId);
+  const path = `developerAnnouncements/${safeId}`;
+  try {
+    await deleteDoc(doc(db, 'developerAnnouncements', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+/**
+ * Live student subscription to active developer announcements & personal direct messages.
+ * Uses 3 bounded equality-only queries (zero composite indexes, 100% security-rule compliant)
+ * and merges them into a single newest-first stream.
+ */
+export function subscribeToStudentDeveloperAnnouncements(
+  uid: string,
+  stream: StreamId,
+  onChange: (records: DeveloperAnnouncementRecord[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const safeUid = sanitizeDocId(uid);
+  const safeStream: StreamId = isValidStreamId(stream) ? stream : DEFAULT_PREFS.stream;
+
+  const buckets: {
+    all: DeveloperAnnouncementRecord[];
+    stream: DeveloperAnnouncementRecord[];
+    user: DeveloperAnnouncementRecord[];
+  } = {
+    all: [],
+    stream: [],
+    user: [],
+  };
+
+  const emitMerged = () => {
+    const merged = new Map<string, DeveloperAnnouncementRecord>();
+    [...buckets.all, ...buckets.stream, ...buckets.user].forEach((item) => {
+      if (item.active) {
+        merged.set(item.id, item);
+      }
+    });
+    const sorted = Array.from(merged.values()).sort(
+      (a, b) => (b.createdAtMs ?? 0) - (a.createdAtMs ?? 0),
+    );
+    onChange(sorted);
+  };
+
+  const handleErr = (err: unknown) => {
+    try {
+      handleFirestoreError(err, OperationType.LIST, 'developerAnnouncements');
+    } catch (wrapped) {
+      onError?.(wrapped);
+    }
+  };
+
+  const unsubAll = onSnapshot(
+    query(
+      collection(db, 'developerAnnouncements'),
+      where('active', '==', true),
+      where('targetScope', '==', 'all'),
+      limit(30),
+    ),
+    (snap) => {
+      buckets.all = snap.docs.map((d) =>
+        parseDeveloperAnnouncementDoc(d.id, d.data() as Record<string, unknown>),
+      );
+      emitMerged();
+    },
+    handleErr,
+  );
+
+  const unsubStream = onSnapshot(
+    query(
+      collection(db, 'developerAnnouncements'),
+      where('active', '==', true),
+      where('targetScope', '==', 'stream'),
+      where('targetStream', '==', safeStream),
+      limit(30),
+    ),
+    (snap) => {
+      buckets.stream = snap.docs.map((d) =>
+        parseDeveloperAnnouncementDoc(d.id, d.data() as Record<string, unknown>),
+      );
+      emitMerged();
+    },
+    handleErr,
+  );
+
+  const unsubUser = onSnapshot(
+    query(
+      collection(db, 'developerAnnouncements'),
+      where('active', '==', true),
+      where('targetScope', '==', 'user'),
+      where('targetUid', '==', safeUid),
+      limit(30),
+    ),
+    (snap) => {
+      buckets.user = snap.docs.map((d) =>
+        parseDeveloperAnnouncementDoc(d.id, d.data() as Record<string, unknown>),
+      );
+      emitMerged();
+    },
+    handleErr,
+  );
+
+  return () => {
+    unsubAll();
+    unsubStream();
+    unsubUser();
+  };
 }
 
 // ============================================================================

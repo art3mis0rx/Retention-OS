@@ -799,6 +799,108 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "DeveloperAnnouncement": {
+      "title": "DeveloperAnnouncement",
+      "description": "Developer-sent broadcast announcement (all students or specific academic stream) or private personal direct message to a single student.",
+      "type": "object",
+      "properties": {
+        "senderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the developer admin who created the notice.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "senderName": {
+          "type": "string",
+          "description": "Display name of the developer sender.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "targetScope": {
+          "type": "string",
+          "description": "Audience scope: broadcast to all students, a specific stream, or a private personal message to one student.",
+          "enum": ["all", "stream", "user"],
+          "maxLength": 16
+        },
+        "targetStream": {
+          "type": "string",
+          "description": "Academic stream ID when targetScope is 'stream', or empty string otherwise.",
+          "enum": [
+            "",
+            "science-pcm",
+            "science-pcb",
+            "science-pcmb",
+            "commerce",
+            "humanities",
+            "general"
+          ],
+          "maxLength": 24
+        },
+        "targetUid": {
+          "type": "string",
+          "description": "Recipient student Firebase Auth UID when targetScope is 'user', or empty string otherwise.",
+          "maxLength": 128
+        },
+        "targetName": {
+          "type": "string",
+          "description": "Recipient student display name when targetScope is 'user', or empty string otherwise.",
+          "maxLength": 120
+        },
+        "targetEmail": {
+          "type": "string",
+          "description": "Recipient student email when targetScope is 'user' (strictly private to admin and targetUid), or empty string otherwise.",
+          "maxLength": 254
+        },
+        "priority": {
+          "type": "string",
+          "description": "Notice importance level.",
+          "enum": ["info", "important", "urgent"],
+          "maxLength": 16
+        },
+        "title": {
+          "type": "string",
+          "description": "Short headline for the announcement or personal message.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "body": {
+          "type": "string",
+          "description": "Full announcement or personal message body.",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the announcement is currently active and visible to targeted students."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the announcement was published."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the announcement was last updated."
+        }
+      },
+      "required": [
+        "senderUid",
+        "senderName",
+        "targetScope",
+        "targetStream",
+        "targetUid",
+        "targetName",
+        "targetEmail",
+        "priority",
+        "title",
+        "body",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -813,6 +915,10 @@
     "/developerMessages/{messageId}": {
       "schema": { "$ref": "#/entities/DeveloperMessage" },
       "description": "Messages, bug reports, and update suggestions from approved students to the developer."
+    },
+    "/developerAnnouncements/{announcementId}": {
+      "schema": { "$ref": "#/entities/DeveloperAnnouncement" },
+      "description": "Developer broadcast announcements (all or stream-targeted) and strictly private personal messages to individual students."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
