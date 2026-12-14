@@ -85,6 +85,7 @@ export interface AccessControlRecord {
   stream: StreamId;
   examTarget: ExamTarget;
   overrideVersion: number;
+  storageQuotaKb: number; // Developer-controlled cloud storage cap in KB (0 = local-only / paused, default 5120 = 5 MB)
   note: string;
   status: AccessStatus;
   blockReason: string;

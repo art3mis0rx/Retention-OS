@@ -334,6 +334,7 @@ function buildBacklogPayload(uid: string, entry: BacklogEntry, isCreate: boolean
 export async function loadOrInitializeUserCloudState(
   user: User,
   localState: AppState,
+  allowCloudWrites = true,
 ): Promise<{ state: AppState; migratedLocal: boolean }> {
   const uid = user.uid;
   const userPath = `users/${uid}`;
@@ -348,6 +349,9 @@ export async function loadOrInitializeUserCloudState(
 
   // First-time sign-in: initialize cloud profile and migrate local concepts/traps/backlog/log
   if (!profileSnap.exists()) {
+    if (!allowCloudWrites) {
+      return { state: localState, migratedLocal: false };
+    }
     await migrateStateToCloud(user, localState, true);
     return { state: localState, migratedLocal: true };
   }
@@ -482,7 +486,7 @@ export async function loadOrInitializeUserCloudState(
   };
 
   // Backfill summary performance metrics on legacy profile documents once
-  if (typeof profileData.conceptsTotal !== 'number') {
+  if (allowCloudWrites && typeof profileData.conceptsTotal !== 'number') {
     void syncProfileStatsInCloud(uid, mergedState).catch(() => {
       // Non-blocking backfill; next user mutation will also sync summary stats
     });
@@ -572,6 +576,7 @@ export async function migrateStateToCloud(
 export async function clearAndReplaceCloudState(
   user: User,
   nextState: AppState,
+  writeReplacement = true,
 ): Promise<void> {
   const uid = user.uid;
 
@@ -602,7 +607,9 @@ export async function clearAndReplaceCloudState(
     }
   }
 
-  await migrateStateToCloud(user, nextState, false);
+  if (writeReplacement) {
+    await migrateStateToCloud(user, nextState, false);
+  }
 }
 
 export async function syncProfileStatsInCloud(
@@ -952,8 +959,18 @@ function parseTimestampMs(val: unknown): number | null {
   return null;
 }
 
+/** Default per-student Firestore cloud storage limit (5 MB = 5,120 KB). */
+export const DEFAULT_USER_STORAGE_QUOTA_KB = 5120;
+
+/** Maximum allocatable per-user storage limit (1,024 MB = 1 GiB Spark free tier). */
+export const MAX_USER_STORAGE_QUOTA_KB = 1048576;
+
 function parseAccessControlDoc(uid: string, d: Record<string, unknown>): AccessControlRecord {
   const stream = sanitizeStream(d.stream, d.examTarget);
+  const storageQuotaKb =
+    typeof d.storageQuotaKb === 'number' && Number.isFinite(d.storageQuotaKb)
+      ? clampInt(d.storageQuotaKb, 0, MAX_USER_STORAGE_QUOTA_KB, DEFAULT_USER_STORAGE_QUOTA_KB)
+      : DEFAULT_USER_STORAGE_QUOTA_KB;
   return {
     uid,
     email: clampStr(d.email, 254),
@@ -961,6 +978,7 @@ function parseAccessControlDoc(uid: string, d: Record<string, unknown>): AccessC
     stream,
     examTarget: coerceExamForStream(stream, d.examTarget),
     overrideVersion: clampInt(d.overrideVersion, 0, 10000, 0),
+    storageQuotaKb,
     note: clampStr(d.note, 500),
     status: sanitizeAccessStatus(d.status),
     blockReason: clampStr(d.blockReason, 300),
@@ -1083,6 +1101,7 @@ export async function fetchAllAccessControlsForDeveloper(
         stream,
         examTarget: coerceExamForStream(stream, d.examTarget),
         overrideVersion: 0,
+        storageQuotaKb: DEFAULT_USER_STORAGE_QUOTA_KB,
         note: 'Existing account before approval gate',
         status: 'pending',
         blockReason: '',
@@ -1219,6 +1238,71 @@ export async function updateStudentStreamExamByDeveloper(
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, userPath);
+  }
+}
+
+/**
+ * Admin-only: Sets a per-user Firestore cloud storage quota in KB (0 KB disables
+ * cloud writes while still allowing the student to read/delete existing records).
+ */
+export async function updateUserStorageQuotaByDeveloper(
+  adminUser: User,
+  target: {
+    uid: string;
+    email: string;
+    displayName: string;
+    stream?: StreamId;
+    examTarget?: ExamTarget;
+    status?: AccessStatus | 'none';
+    note?: string;
+  },
+  nextQuotaKb: number,
+): Promise<number> {
+  const safeUid = sanitizeDocId(target.uid);
+  const path = `accessControl/${safeUid}`;
+  const ref = doc(db, 'accessControl', safeUid);
+  const safeQuotaKb = clampInt(
+    Math.round(nextQuotaKb),
+    0,
+    MAX_USER_STORAGE_QUOTA_KB,
+    DEFAULT_USER_STORAGE_QUOTA_KB,
+  );
+  const reviewedBy = clampStr(adminUser.email || adminUser.uid, 254);
+
+  try {
+    const snap = await getDoc(ref);
+    if (snap.exists()) {
+      await updateDoc(ref, {
+        storageQuotaKb: safeQuotaKb,
+        reviewedBy,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      const safeStream = sanitizeStream(target.stream, target.examTarget);
+      const safeTarget = coerceExamForStream(safeStream, target.examTarget);
+      const safeStatus: AccessStatus =
+        target.status && target.status !== 'none'
+          ? sanitizeAccessStatus(target.status)
+          : 'approved';
+      await setDoc(ref, {
+        uid: safeUid,
+        email: clampStr(target.email, 254),
+        displayName: clampNonEmpty(target.displayName, 'Student', 120),
+        stream: safeStream,
+        examTarget: safeTarget,
+        overrideVersion: 0,
+        storageQuotaKb: safeQuotaKb,
+        note: clampStr(target.note ?? '', 500),
+        status: safeStatus,
+        blockReason: '',
+        reviewedBy,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+    return safeQuotaKb;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
 
@@ -1369,6 +1453,8 @@ export interface UserStorageReport {
   examTarget: ExamTarget;
   accessStatus: AccessStatus | 'none';
   hasProfile: boolean;
+  storageQuotaKb: number;
+  hasCustomQuota: boolean;
   totalBytes: number;
   totalDocs: number;
   breakdown: UserStorageBreakdown;
@@ -1378,6 +1464,7 @@ export interface FirestoreStorageSummary {
   scannedAtMs: number;
   freeTierBytes: number;
   totalUsedBytes: number;
+  totalAllocatedBytes: number;
   remainingBytes: number;
   usedPercent: number;
   totalDocs: number;
@@ -1472,6 +1559,120 @@ export function formatMegabytes(bytes: number, decimals = 2): string {
   return `${(Math.max(0, bytes) / (1024 * 1024)).toFixed(decimals)} MB`;
 }
 
+export function formatStorageQuota(quotaKb: number): string {
+  const safe = Math.max(0, Math.round(quotaKb));
+  if (safe === 0) return '0 MB (Paused)';
+  if (safe < 1024) return `${safe} KB`;
+  const mb = safe / 1024;
+  return Number.isInteger(mb) ? `${mb} MB` : `${mb.toFixed(1)} MB`;
+}
+
+/**
+ * Estimates the logged-in user's current Firestore cloud footprint directly from
+ * their in-memory AppState without issuing extra Firestore reads.
+ */
+export function estimateLocalStateCloudBytes(uid: string, state: AppState): number {
+  const safeUid = sanitizeDocId(uid);
+  const nowPlaceholder = new Date();
+  let total = 0;
+
+  // Profile document estimate
+  total += estimateFirestoreDocBytes(`users/${safeUid}`, {
+    uid: safeUid,
+    stream: state.prefs.stream,
+    reminderTime: state.rt,
+    streak: state.st.streak,
+    lastActiveDate: state.st.last,
+    lastMistakeDate: state.st.lm,
+    lastBacklogDate: state.st.lb,
+    lastSub: state.st.lastSub || '',
+    lastCh: state.st.lastCh || '',
+    dailyGoal: state.prefs.dailyGoal,
+    defaultSubject: state.prefs.defaultSubject,
+    backlogAutoPrompt: state.prefs.backlogAutoPrompt,
+    replaySound: state.prefs.replaySound,
+    examTarget: state.prefs.examTarget,
+    examDate: state.prefs.examDate,
+    theme: state.prefs.theme,
+    uiStyle: state.prefs.uiStyle,
+    conceptsTotal: state.c.length,
+    conceptsCompleted: 0,
+    conceptsDue: 0,
+    trapsTotal: state.m.length,
+    trapsUnresolved: 0,
+    latestBacklogTotal: 0,
+    reviewsTotal: 0,
+    activeDays: Object.keys(state.log).length,
+    createdAt: nowPlaceholder,
+    updatedAt: nowPlaceholder,
+  });
+
+  state.c.slice(0, 500).forEach((c) => {
+    total += estimateFirestoreDocBytes(`users/${safeUid}/concepts/${sanitizeDocId(c.id)}`, {
+      ownerId: safeUid,
+      sub: c.sub,
+      ch: c.ch,
+      t: c.t,
+      f: c.f,
+      h: c.h,
+      k: c.k,
+      lr: c.lr,
+      due: c.due,
+      rc: c.rc,
+      doneAt: c.doneAt || '',
+      createdAt: nowPlaceholder,
+      updatedAt: nowPlaceholder,
+    });
+  });
+
+  state.m.slice(0, 500).forEach((m) => {
+    total += estimateFirestoreDocBytes(`users/${safeUid}/mistakes/${sanitizeDocId(m.id)}`, {
+      ownerId: safeUid,
+      sub: m.sub,
+      ch: m.ch,
+      cn: m.cn,
+      cat: m.cat,
+      what: m.what,
+      rule: m.rule,
+      sev: m.sev,
+      createdAt: nowPlaceholder,
+      updatedAt: nowPlaceholder,
+    });
+  });
+
+  state.bl.slice(0, 365).forEach((b) => {
+    total += estimateFirestoreDocBytes(`users/${safeUid}/backlogLogs/${b.date}`, {
+      ownerId: safeUid,
+      date: b.date,
+      bySub: b.bySub,
+      physics: b.bySub.Physics || 0,
+      physicalChem: b.bySub['Physical Chem'] || 0,
+      organicChem: b.bySub['Organic Chem'] || 0,
+      inorganicChem: b.bySub['Inorganic Chem'] || 0,
+      maths: b.bySub.Maths || 0,
+      total: b.total,
+      note: b.note || '',
+      createdAt: nowPlaceholder,
+      updatedAt: nowPlaceholder,
+    });
+  });
+
+  Object.entries(state.log)
+    .filter(([, count]) => count > 0)
+    .slice(0, 365)
+    .forEach(([dateKey, count]) => {
+      total += estimateFirestoreDocBytes(`users/${safeUid}/activityLogs/${dateKey}`, {
+        ownerId: safeUid,
+        date: dateKey,
+        count,
+        createdAt: nowPlaceholder,
+        updatedAt: nowPlaceholder,
+      });
+    });
+
+  return total;
+}
+
 function createEmptyStorageBreakdown(): UserStorageBreakdown {
   return {
     profileBytes: 0,
@@ -1538,6 +1739,8 @@ export async function scanFirestoreStorageForDeveloper(
         examTarget: DEFAULT_PREFS.examTarget,
         accessStatus: 'none',
         hasProfile: false,
+        storageQuotaKb: DEFAULT_USER_STORAGE_QUOTA_KB,
+        hasCustomQuota: false,
         totalBytes: 0,
         totalDocs: 0,
         breakdown: createEmptyStorageBreakdown(),
@@ -1558,6 +1761,8 @@ export async function scanFirestoreStorageForDeveloper(
     report.stream = rec.stream;
     report.examTarget = rec.examTarget;
     report.accessStatus = rec.status;
+    report.storageQuotaKb = rec.storageQuotaKb;
+    report.hasCustomQuota = typeof data.storageQuotaKb === 'number';
     report.breakdown.accessBytes += bytes;
     report.breakdown.accessCount += 1;
     report.totalBytes += bytes;
@@ -1699,10 +1904,14 @@ export async function scanFirestoreStorageForDeveloper(
   );
 
   let totalUsedBytes = 0;
+  let totalAllocatedBytes = 0;
   let totalDocs = 0;
   users.forEach((u) => {
     totalUsedBytes += u.totalBytes;
     totalDocs += u.totalDocs;
+    if (u.email.toLowerCase() !== DEVELOPER_ADMIN_EMAIL) {
+      totalAllocatedBytes += Math.max(0, u.storageQuotaKb) * 1024;
+    }
   });
 
   const remainingBytes = Math.max(0, FIREBASE_FREE_STORAGE_BYTES - totalUsedBytes);
@@ -1715,6 +1924,7 @@ export async function scanFirestoreStorageForDeveloper(
     scannedAtMs: Date.now(),
     freeTierBytes: FIREBASE_FREE_STORAGE_BYTES,
     totalUsedBytes,
+    totalAllocatedBytes,
     remainingBytes,
     usedPercent,
     totalDocs,

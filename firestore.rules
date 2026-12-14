@@ -224,6 +224,18 @@ service cloud.firestore {
       );
     }
 
+    // Cloud Storage Gate: approved student whose developer-assigned storageQuotaKb is not 0 (paused)
+    function hasCloudStorageAccess(userId) {
+      return isAdmin() || (
+        exists(/databases/$(database)/documents/accessControl/$(userId))
+        && get(/databases/$(database)/documents/accessControl/$(userId)).data.status == 'approved'
+        && (
+          !('storageQuotaKb' in get(/databases/$(database)/documents/accessControl/$(userId)).data)
+          || get(/databases/$(database)/documents/accessControl/$(userId)).data.storageQuotaKb > 0
+        )
+      );
+    }
+
     function userProfileExistsAfter(userId) {
       return existsAfter(/databases/$(database)/documents/users/$(userId));
     }
@@ -251,6 +263,7 @@ service cloud.firestore {
         'stream',
         'examTarget',
         'overrideVersion',
+        'storageQuotaKb',
         'note',
         'status',
         'blockReason',
@@ -265,6 +278,7 @@ service cloud.firestore {
       && (!('stream' in data) || isValidStream(data.stream))
       && isValidExamTarget(data.examTarget)
       && (!('overrideVersion' in data) || (data.overrideVersion is int && data.overrideVersion >= 0 && data.overrideVersion <= 10000))
+      && (!('storageQuotaKb' in data) || (data.storageQuotaKb is int && data.storageQuotaKb >= 0 && data.storageQuotaKb <= 1048576))
       && data.note is string && data.note.size() <= 500
       && isValidAccessStatus(data.status)
       && data.blockReason is string && data.blockReason.size() <= 300
@@ -570,17 +584,18 @@ service cloud.firestore {
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
         && (
-          // Student self-registration: strictly pending only, cannot self-approve or forge overrideVersion
+          // Student self-registration: strictly pending only, cannot self-approve or forge overrideVersion/storageQuotaKb
           (
             isVerifiedOwner(userId)
             && incoming().uid == request.auth.uid
             && incoming().status == 'pending'
             && (!('overrideVersion' in incoming()) || incoming().overrideVersion == 0)
+            && !('storageQuotaKb' in incoming())
             && incoming().blockReason == ''
             && incoming().reviewedBy == ''
           )
           ||
-          // Developer admin creating/seeding an approval, stream/exam assignment, or block record
+          // Developer admin creating/seeding an approval, stream/exam assignment, quota, or block record
           isAdmin()
         );
 
@@ -609,6 +624,16 @@ service cloud.firestore {
               'stream',
               'examTarget',
               'overrideVersion',
+              'reviewedBy',
+              'updatedAt'
+            ])
+          )
+          ||
+          // Tier 1C: Verified developer admin setting per-user cloud storage quota
+          (
+            isAdmin()
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'storageQuotaKb',
               'reviewedBy',
               'updatedAt'
             ])
@@ -692,7 +717,7 @@ service cloud.firestore {
         && incoming().uid == request.auth.uid
         && incoming().createdAt == request.time
         && incoming().updatedAt == request.time
-        && isApprovedUser(userId);
+        && hasCloudStorageAccess(userId);
 
       allow update: if isSignedIn()
         && isValidId(userId)
@@ -712,11 +737,11 @@ service cloud.firestore {
             ])
           )
           ||
-          // Tier 2: Approved owner syncing progress, preferences, or restoring backup
+          // Tier 2: Approved owner with cloud storage access syncing progress, preferences, or restoring backup
           (
             isVerifiedOwner(userId)
             && incoming().uid == request.auth.uid
-            && isApprovedUser(userId)
+            && hasCloudStorageAccess(userId)
             && (
               // Action: Sync study progress, streak, summary metrics, and last-used metadata
               incoming().diff(existing()).affectedKeys().hasOnly([
@@ -808,7 +833,7 @@ service cloud.firestore {
           && isValidConcept(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isApprovedUser(userId)
+          && hasCloudStorageAccess(userId)
           && userProfileExistsAfter(userId);
 
         allow update: if isVerifiedOwner(userId)
@@ -818,7 +843,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isApprovedUser(userId)
+          && hasCloudStorageAccess(userId)
           && (
             // Action: Grade recall review or restart 1-3-7-21 schedule
             incoming().diff(existing()).affectedKeys().hasOnly(['k', 'lr', 'due', 'rc', 'doneAt', 'updatedAt'])
@@ -848,7 +873,7 @@ service cloud.firestore {
           && isValidMistake(incoming(), userId)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isApprovedUser(userId)
+          && hasCloudStorageAccess(userId)
           && userProfileExistsAfter(userId);
 
         allow update: if isVerifiedOwner(userId)
@@ -858,7 +883,7 @@ service cloud.firestore {
           && incoming().ownerId == existing().ownerId
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isApprovedUser(userId)
+          && hasCloudStorageAccess(userId)
           && (
             // Action: Cycle trap severity
             incoming().diff(existing()).affectedKeys().hasOnly(['sev', 'updatedAt'])
@@ -888,7 +913,7 @@ service cloud.firestore {
           && isValidBacklogLog(incoming(), userId, dateKey)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isApprovedUser(userId)
+          && hasCloudStorageAccess(userId)
           && userProfileExistsAfter(userId);
 
         allow update: if isVerifiedOwner(userId)
@@ -899,7 +924,7 @@ service cloud.firestore {
           && incoming().date == existing().date
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isApprovedUser(userId)
+          && hasCloudStorageAccess(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
             'bySub',
             'physics',
@@ -933,7 +958,7 @@ service cloud.firestore {
           && isValidActivityLog(incoming(), userId, dateKey)
           && incoming().createdAt == request.time
           && incoming().updatedAt == request.time
-          && isApprovedUser(userId)
+          && hasCloudStorageAccess(userId)
           && userProfileExistsAfter(userId);
 
         allow update: if isVerifiedOwner(userId)
@@ -944,7 +969,7 @@ service cloud.firestore {
           && incoming().date == existing().date
           && incoming().createdAt == existing().createdAt
           && incoming().updatedAt == request.time
-          && isApprovedUser(userId)
+          && hasCloudStorageAccess(userId)
           && incoming().diff(existing()).affectedKeys().hasOnly(['count', 'updatedAt']);
 
         allow delete: if isValidId(userId) && isValidDateId(dateKey) && (

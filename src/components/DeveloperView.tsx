@@ -17,6 +17,7 @@ import {
   Search,
   Send,
   Shield,
+  SlidersHorizontal,
   Trash2,
   Unlock,
   UserCheck,
@@ -33,6 +34,7 @@ import type {
   StreamId,
 } from '../types';
 import {
+  DEFAULT_USER_STORAGE_QUOTA_KB,
   deleteAllUserDataByDeveloper,
   deleteDeveloperMessageInCloud,
   deleteUserMessagesByDeveloper,
@@ -42,12 +44,14 @@ import {
   fetchMyDeveloperMessages,
   formatBytesCompact,
   formatMegabytes,
+  formatStorageQuota,
   isDeveloperAccount,
   scanFirestoreStorageForDeveloper,
   setUserAccessStatusByDeveloper,
   submitDeveloperMessage,
   updateDeveloperMessageByAdmin,
   updateStudentStreamExamByDeveloper,
+  updateUserStorageQuotaByDeveloper,
   type FirestoreStorageSummary,
   type UserStorageReport,
 } from '../utils/firestoreSync';
@@ -70,6 +74,18 @@ type AccessFilter = 'pending' | 'approved' | 'blocked' | 'rejected' | 'all';
 type InboxTypeFilter = 'all' | DeveloperMessageType;
 type InboxStatusFilter = 'all' | DeveloperMessageStatus;
 type DeleteActionMode = 'study' | 'messages' | 'all';
+
+const STORAGE_QUOTA_PRESETS_KB: { label: string; kb: number }[] = [
+  { label: '0 MB (Off)', kb: 0 },
+  { label: '0.5 MB', kb: 512 },
+  { label: '1 MB', kb: 1024 },
+  { label: '2 MB', kb: 2048 },
+  { label: '5 MB', kb: 5120 },
+  { label: '10 MB', kb: 10240 },
+  { label: '25 MB', kb: 25600 },
+  { label: '50 MB', kb: 51200 },
+  { label: '100 MB', kb: 102400 },
+];
 
 const MESSAGE_TYPE_META: Record<
   DeveloperMessageType,
@@ -425,6 +441,11 @@ function DeveloperAdminHub({
   } | null>(null);
   const [deletingStorageUid, setDeletingStorageUid] = useState<string | null>(null);
 
+  // Per-user storage quota editor state (shared across Access and Storage tabs)
+  const [editingQuotaUid, setEditingQuotaUid] = useState<string | null>(null);
+  const [draftQuotaMb, setDraftQuotaMb] = useState<string>('5');
+  const [savingQuotaUid, setSavingQuotaUid] = useState<string | null>(null);
+
   const loadAccess = useCallback(async () => {
     setLoadingAccess(true);
     try {
@@ -584,9 +605,79 @@ function DeveloperAdminHub({
 
   const openStreamEditor = (rec: AccessControlRecord) => {
     setReasonTargetUid(null);
+    setEditingQuotaUid(null);
     setEditingStreamUid(rec.uid);
     setDraftStream(rec.stream);
     setDraftExam(coerceExamForStream(rec.stream, rec.examTarget));
+  };
+
+  const openQuotaEditor = (uid: string, currentQuotaKb: number) => {
+    setReasonTargetUid(null);
+    setEditingStreamUid(null);
+    setConfirmDelete(null);
+    setEditingQuotaUid(uid);
+    const mb = currentQuotaKb / 1024;
+    setDraftQuotaMb(currentQuotaKb === 0 ? '0' : String(Number(mb.toFixed(2))));
+  };
+
+  const handleSaveUserQuota = async (
+    target: {
+      uid: string;
+      email: string;
+      displayName: string;
+      stream?: StreamId;
+      examTarget?: ExamTarget;
+      status?: AccessStatus | 'none';
+      note?: string;
+    },
+    quotaKbOverride?: number,
+  ) => {
+    let nextKb: number;
+    if (typeof quotaKbOverride === 'number') {
+      nextKb = Math.round(quotaKbOverride);
+    } else {
+      const parsedMb = Number.parseFloat(draftQuotaMb);
+      if (!Number.isFinite(parsedMb) || parsedMb < 0 || parsedMb > 1024) {
+        onToast('Enter a storage limit between 0 and 1,024 MB');
+        return;
+      }
+      nextKb = Math.round(parsedMb * 1024);
+    }
+
+    setSavingQuotaUid(target.uid);
+    try {
+      const savedKb = await updateUserStorageQuotaByDeveloper(googleUser, target, nextKb);
+      setAccessRecords((prev) =>
+        prev.map((r) =>
+          r.uid === target.uid ? { ...r, storageQuotaKb: savedKb } : r,
+        ),
+      );
+      setStorageSummary((prev) => {
+        if (!prev) return prev;
+        const nextUsers = prev.users.map((u) =>
+          u.uid === target.uid
+            ? { ...u, storageQuotaKb: savedKb, hasCustomQuota: true }
+            : u,
+        );
+        let totalAllocatedBytes = 0;
+        nextUsers.forEach((u) => {
+          if (u.uid !== googleUser.uid) {
+            totalAllocatedBytes += Math.max(0, u.storageQuotaKb) * 1024;
+          }
+        });
+        return { ...prev, users: nextUsers, totalAllocatedBytes };
+      });
+      setEditingQuotaUid(null);
+      onToast(
+        savedKb === 0
+          ? `Paused cloud storage for ${target.displayName} (0 MB)`
+          : `Set storage limit for ${target.displayName} to ${formatStorageQuota(savedKb)}`,
+      );
+    } catch {
+      onToast('Could not update storage limit');
+    } finally {
+      setSavingQuotaUid(null);
+    }
   };
 
   const handleSaveStreamOverride = async (rec: AccessControlRecord) => {
@@ -841,9 +932,12 @@ function DeveloperAdminHub({
             <div className="space-y-3">
               {filteredAccess.map((rec) => {
                 const isBusy = actionUid === rec.uid;
+                const isSavingQuota = savingQuotaUid === rec.uid;
                 const showingReasonBox = reasonTargetUid === rec.uid;
                 const showingStreamEditor = editingStreamUid === rec.uid;
+                const showingQuotaEditor = editingQuotaUid === rec.uid;
                 const recStreamCfg = getStreamConfig(rec.stream);
+                const recQuotaKb = rec.storageQuotaKb ?? DEFAULT_USER_STORAGE_QUOTA_KB;
 
                 return (
                   <div
@@ -871,6 +965,16 @@ function DeveloperAdminHub({
                             <GraduationCap className="w-3 h-3" />
                             {recStreamCfg.shortLabel} · {formatExamLabel(rec.examTarget)}
                           </span>
+                          <span
+                            className={`inline-flex items-center gap-1 text-[11px] font-semibold tabular-nums ${
+                              recQuotaKb === 0
+                                ? 'text-rose-600 dark:text-rose-400'
+                                : 'text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            <HardDrive className="w-3 h-3" />
+                            {formatStorageQuota(recQuotaKb)}
+                          </span>
                         </div>
                         <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
                           {rec.email || rec.uid}
@@ -890,6 +994,20 @@ function DeveloperAdminHub({
 
                       {/* Quick Action Buttons */}
                       <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={isBusy || isSavingQuota}
+                          onClick={() =>
+                            showingQuotaEditor
+                              ? setEditingQuotaUid(null)
+                              : openQuotaEditor(rec.uid, recQuotaKb)
+                          }
+                          className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                        >
+                          <SlidersHorizontal className="w-3.5 h-3.5" />
+                          Storage
+                        </button>
+
                         <button
                           type="button"
                           disabled={isBusy}
@@ -931,6 +1049,7 @@ function DeveloperAdminHub({
                             disabled={isBusy}
                             onClick={() => {
                               setEditingStreamUid(null);
+                              setEditingQuotaUid(null);
                               setReasonTargetUid(rec.uid);
                               setReasonMode('rejected');
                               setReasonText('');
@@ -948,6 +1067,7 @@ function DeveloperAdminHub({
                             disabled={isBusy}
                             onClick={() => {
                               setEditingStreamUid(null);
+                              setEditingQuotaUid(null);
                               setReasonTargetUid(rec.uid);
                               setReasonMode('blocked');
                               setReasonText('');
@@ -960,6 +1080,70 @@ function DeveloperAdminHub({
                         )}
                       </div>
                     </div>
+
+                    {/* Inline Storage Quota Editor */}
+                    {showingQuotaEditor && (
+                      <div className="pt-3 border-t border-slate-900/10 dark:border-white/12 space-y-2.5">
+                        <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          Cloud storage access limit for {rec.displayName} (set 0 MB to disable cloud writes and keep them local-only):
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {STORAGE_QUOTA_PRESETS_KB.map((preset) => {
+                            const active = Math.round(Number.parseFloat(draftQuotaMb) * 1024) === preset.kb;
+                            return (
+                              <button
+                                key={preset.kb}
+                                type="button"
+                                disabled={isSavingQuota}
+                                data-active={active}
+                                onClick={() =>
+                                  setDraftQuotaMb(
+                                    preset.kb === 0 ? '0' : String(Number((preset.kb / 1024).toFixed(2))),
+                                  )
+                                }
+                                className="min-h-[32px] px-2.5 py-1 text-[11px] ui-chip cursor-pointer"
+                              >
+                                {preset.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              max={1024}
+                              step="0.5"
+                              aria-label="Custom storage limit in MB"
+                              value={draftQuotaMb}
+                              onChange={(e) => setDraftQuotaMb(e.target.value)}
+                              className="w-28 min-h-[36px] px-3 py-1 text-xs font-bold tabular-nums ui-input"
+                            />
+                            <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                              MB
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={isSavingQuota}
+                            onClick={() => void handleSaveUserQuota(rec)}
+                            className="min-h-[36px] inline-flex items-center gap-1.5 ui-btn-primary px-3.5 py-1.5 text-xs font-bold cursor-pointer disabled:opacity-60"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            {isSavingQuota ? 'Saving...' : 'Save limit'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSavingQuota}
+                            onClick={() => setEditingQuotaUid(null)}
+                            className="min-h-[36px] ui-btn-secondary px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </div>
+                    )}
 
                     {/* Inline Developer Stream & Exam Override Editor */}
                     {showingStreamEditor && (
@@ -1279,7 +1463,7 @@ function DeveloperAdminHub({
           ) : storageSummary ? (
             <>
               {/* Storage Capacity KPIs */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 <div className="rounded-xl liquid-glass-inset p-4">
                   <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
                     Storage used
@@ -1305,6 +1489,18 @@ function DeveloperAdminHub({
                   </p>
                   <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
                     Out of 1,024.00 MB (1 GiB Spark tier)
+                  </p>
+                </div>
+
+                <div className="rounded-xl liquid-glass-inset p-4">
+                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                    Allocated to users
+                  </span>
+                  <p className="mt-1 text-2xl font-extrabold tabular-nums text-slate-900 dark:text-white">
+                    {formatMegabytes(storageSummary.totalAllocatedBytes, 1)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-slate-600 dark:text-slate-300 tabular-nums">
+                    Combined student limits vs 1,024 MB
                   </p>
                 </div>
 
@@ -1382,6 +1578,18 @@ function DeveloperAdminHub({
                         : 0;
                     const isSelf = u.uid === googleUser.uid;
                     const isDeleting = deletingStorageUid === u.uid;
+                    const isSavingQuota = savingQuotaUid === u.uid;
+                    const showingQuotaEditor = editingQuotaUid === u.uid;
+                    const quotaBytes = Math.max(0, u.storageQuotaKb) * 1024;
+                    const isQuotaPaused = !isSelf && u.storageQuotaKb === 0;
+                    const isOverQuota = !isSelf && quotaBytes > 0 && u.totalBytes >= quotaBytes;
+                    const quotaPct = isSelf
+                      ? sharePct
+                      : isQuotaPaused
+                        ? 100
+                        : quotaBytes > 0
+                          ? Math.min(100, Math.round((u.totalBytes / quotaBytes) * 100))
+                          : 0;
                     const hasStudyDocs =
                       u.hasProfile ||
                       u.breakdown.conceptsCount > 0 ||
@@ -1426,21 +1634,46 @@ function DeveloperAdminHub({
                           <div className="sm:text-right shrink-0 tabular-nums">
                             <p className="text-sm font-extrabold text-slate-900 dark:text-white">
                               {formatMegabytes(u.totalBytes, 3)}{' '}
-                              <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
-                                ({formatBytesCompact(u.totalBytes)})
-                              </span>
+                              {isSelf ? (
+                                <span className="text-xs font-semibold ui-accent-text">
+                                  / Unlimited
+                                </span>
+                              ) : (
+                                <span
+                                  className={`text-xs font-semibold ${
+                                    isQuotaPaused || isOverQuota
+                                      ? 'text-rose-600 dark:text-rose-400'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                  }`}
+                                >
+                                  / {formatStorageQuota(u.storageQuotaKb)}
+                                </span>
+                              )}
                             </p>
                             <p className="text-[11px] text-slate-600 dark:text-slate-300">
-                              {u.totalDocs} doc{u.totalDocs === 1 ? '' : 's'} · {sharePct}% of used
+                              {u.totalDocs} doc{u.totalDocs === 1 ? '' : 's'} ·{' '}
+                              {isSelf
+                                ? `${sharePct}% of total used`
+                                : isQuotaPaused
+                                  ? 'Cloud writes disabled'
+                                  : `${quotaPct}% of user limit${u.hasCustomQuota ? '' : ' (default)'}`}
                             </p>
                           </div>
                         </div>
 
-                        {/* Storage Share Mini Bar */}
+                        {/* Personal Quota Usage Bar */}
                         <div className="h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
                           <div
-                            className="h-full rounded-full bg-indigo-600 dark:bg-indigo-400"
-                            style={{ width: `${Math.max(u.totalBytes > 0 ? 2 : 0, sharePct)}%` }}
+                            className={`h-full rounded-full transition-all ${
+                              isQuotaPaused || isOverQuota
+                                ? 'bg-rose-600 dark:bg-rose-400'
+                                : !isSelf && quotaPct >= 75
+                                  ? 'bg-amber-500 dark:bg-amber-400'
+                                  : 'bg-indigo-600 dark:bg-indigo-400'
+                            }`}
+                            style={{
+                              width: `${Math.max(u.totalBytes > 0 || isQuotaPaused ? 2 : 0, quotaPct)}%`,
+                            }}
                           />
                         </div>
 
@@ -1468,7 +1701,83 @@ function DeveloperAdminHub({
                           </span>
                         </div>
 
-                        {/* Cleanup Action Buttons */}
+                        {/* Inline Per-User Storage Limit Editor */}
+                        {showingQuotaEditor && !isSelf && (
+                          <div className="pt-3 border-t border-slate-900/10 dark:border-white/12 space-y-2.5">
+                            <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                              Set cloud storage limit for {u.displayName} (0 MB pauses new cloud writes while keeping read/delete access):
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {STORAGE_QUOTA_PRESETS_KB.map((preset) => {
+                                const active =
+                                  Math.round(Number.parseFloat(draftQuotaMb) * 1024) === preset.kb;
+                                return (
+                                  <button
+                                    key={preset.kb}
+                                    type="button"
+                                    disabled={isSavingQuota}
+                                    data-active={active}
+                                    onClick={() =>
+                                      setDraftQuotaMb(
+                                        preset.kb === 0
+                                          ? '0'
+                                          : String(Number((preset.kb / 1024).toFixed(2))),
+                                      )
+                                    }
+                                    className="min-h-[32px] px-2.5 py-1 text-[11px] ui-chip cursor-pointer"
+                                  >
+                                    {preset.label}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <div className="flex items-center gap-1.5">
+                                <input
+                                  type="number"
+                                  min={0}
+                                  max={1024}
+                                  step="0.5"
+                                  aria-label="Custom storage limit in MB"
+                                  value={draftQuotaMb}
+                                  onChange={(e) => setDraftQuotaMb(e.target.value)}
+                                  className="w-28 min-h-[36px] px-3 py-1 text-xs font-bold tabular-nums ui-input"
+                                />
+                                <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                                  MB
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={isSavingQuota}
+                                onClick={() =>
+                                  void handleSaveUserQuota({
+                                    uid: u.uid,
+                                    email: u.email,
+                                    displayName: u.displayName,
+                                    stream: u.stream,
+                                    examTarget: u.examTarget,
+                                    status: u.accessStatus,
+                                  })
+                                }
+                                className="min-h-[36px] inline-flex items-center gap-1.5 ui-btn-primary px-3.5 py-1.5 text-xs font-bold cursor-pointer disabled:opacity-60"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                {isSavingQuota ? 'Saving...' : 'Save limit'}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isSavingQuota}
+                                onClick={() => setEditingQuotaUid(null)}
+                                className="min-h-[36px] ui-btn-secondary px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                              >
+                                Cancel
+                              </button>
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Quota & Cleanup Action Buttons */}
                         <div className="pt-2.5 border-t border-slate-900/10 dark:border-white/12 flex flex-wrap items-center justify-between gap-2">
                           {activeConfirm ? (
                             <div className="w-full flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-lg bg-rose-500/10 border border-rose-500/20 px-3 py-2">
@@ -1504,6 +1813,21 @@ function DeveloperAdminHub({
                             </div>
                           ) : (
                             <div className="flex flex-wrap items-center gap-2">
+                              {!isSelf && (
+                                <button
+                                  type="button"
+                                  disabled={isDeleting || isSavingQuota}
+                                  onClick={() =>
+                                    showingQuotaEditor
+                                      ? setEditingQuotaUid(null)
+                                      : openQuotaEditor(u.uid, u.storageQuotaKb)
+                                  }
+                                  className="min-h-[34px] inline-flex items-center gap-1.5 ui-btn-tonal px-3 py-1 text-xs font-semibold cursor-pointer disabled:opacity-45"
+                                >
+                                  <SlidersHorizontal className="w-3.5 h-3.5" />
+                                  Set limit
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 disabled={!hasStudyDocs || isDeleting}

@@ -49,7 +49,7 @@
   --grid-opacity: 1;
 
   /* Material You (Material Design 3) Dynamic Tonal Tokens — Warm Clay default */
-  --m3-radius: 28px;
+  --m3-radius: 20px;
   --m3-surface: #FFF8F5;
   --m3-surface-low: #FDF1EB;
   --m3-surface-container: #F7E9E2;
@@ -663,7 +663,7 @@ html[data-ui="material-you"] .ui-icon-btn:hover:not(:disabled) {
 
 /* Segmented Controls & Tab Strips */
 .ui-segmented {
-  border-radius: 12px;
+  border-radius: 10px;
   background: rgba(255, 255, 255, 0.56);
   border: 1px solid rgba(15, 23, 42, 0.10);
   box-shadow:
@@ -681,21 +681,21 @@ html[data-ui="material-you"] .ui-icon-btn:hover:not(:disabled) {
 }
 
 html[data-ui="material-you"] .ui-segmented {
-  border-radius: 9999px;
+  border-radius: 10px;
   background: var(--m3-surface-low);
   border: 1px solid var(--m3-outline-variant);
   box-shadow: none;
 }
 
-/* Multi-row, wrapping, or grid option boxes stay crisply rounded instead of pill-clipping */
+/* Multi-row, wrapping, or grid option boxes (Academic stream, Target exam, etc.) stay crisp */
 html[data-ui="material-you"] .ui-segmented.flex-wrap,
 html[data-ui="material-you"] .ui-segmented.grid,
 html[data-ui="material-you"] .ui-segmented.ui-segmented-box {
-  border-radius: 14px;
+  border-radius: 8px;
 }
 
 .ui-segment {
-  border-radius: 8px;
+  border-radius: 7px;
   font-weight: 600;
   color: #475569;
   transition: background 180ms ease, color 180ms ease, border-radius 180ms ease, box-shadow 180ms ease;
@@ -737,14 +737,14 @@ html[data-ui="material-you"] .ui-segmented.ui-segmented-box {
 }
 
 html[data-ui="material-you"] .ui-segment {
-  border-radius: 9999px;
+  border-radius: 7px;
   color: var(--m3-on-surface-variant);
 }
 
 html[data-ui="material-you"] .ui-segmented.flex-wrap .ui-segment,
 html[data-ui="material-you"] .ui-segmented.grid .ui-segment,
 html[data-ui="material-you"] .ui-segmented.ui-segmented-box .ui-segment {
-  border-radius: 10px;
+  border-radius: 6px;
 }
 
 html[data-ui="material-you"] .ui-segment:hover:not([data-active="true"]) {
@@ -816,7 +816,7 @@ html[data-ui="material-you"].dark .ui-segment[data-active="true"][data-tone="eme
 }
 
 html[data-ui="material-you"] .ui-chip {
-  border-radius: 9999px;
+  border-radius: 8px;
   border: 1px solid var(--m3-outline-variant);
   background: transparent;
   color: var(--m3-on-surface-variant);
@@ -925,7 +925,7 @@ html[data-ui="material-you"] .ui-switch-track[data-checked="true"] .ui-switch-th
 }
 
 html[data-ui="material-you"] .ui-input {
-  border-radius: 12px;
+  border-radius: 10px;
   background: var(--m3-surface-inset);
   border: 1.5px solid var(--m3-outline-variant);
   box-shadow: none;

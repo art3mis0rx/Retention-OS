@@ -669,6 +669,10 @@
           "type": "integer",
           "description": "Monotonic counter incremented by developer when overriding stream or examTarget (0 to 10000)."
         },
+        "storageQuotaKb": {
+          "type": "integer",
+          "description": "Developer-assigned per-user Firestore cloud storage quota in kilobytes (0 to 1048576 KB; 0 disables cloud writes, default 5120 KB = 5 MB)."
+        },
         "note": {
           "type": "string",
           "description": "Short join request introduction or message from the student.",

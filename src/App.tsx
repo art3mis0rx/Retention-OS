@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   BookOpen,
@@ -95,12 +95,15 @@ import {
   type GoogleAuthErrorInfo,
 } from './utils/googleCalendar';
 import {
+  DEFAULT_USER_STORAGE_QUOTA_KB,
   clearAndReplaceCloudState,
   createConceptInCloud,
   createMistakeInCloud,
   deleteBacklogLogInCloud,
   deleteConceptInCloud,
   deleteMistakeInCloud,
+  estimateLocalStateCloudBytes,
+  formatStorageQuota,
   isDeveloperAccount,
   loadOrInitializeUserCloudState,
   subscribeToMyAccessControl,
@@ -164,10 +167,37 @@ export default function App() {
   const hydratedUidRef = useRef<string | null>(null);
   const lastSyncedPrefsKeyRef = useRef<string>('');
   const cloudPausedRef = useRef(false);
+  const lastQuotaToastAtRef = useRef(0);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
   }, []);
+
+  const estimatedCloudBytes = useMemo(
+    () => (googleUser?.uid ? estimateLocalStateCloudBytes(googleUser.uid, state) : 0),
+    [googleUser?.uid, state],
+  );
+  const studentQuotaKb = isDevAdmin
+    ? null
+    : (accessRecord?.storageQuotaKb ?? DEFAULT_USER_STORAGE_QUOTA_KB);
+  const isStoragePaused = !isDevAdmin && studentQuotaKb === 0;
+  const isOverStorageQuota =
+    !isDevAdmin &&
+    studentQuotaKb !== null &&
+    (studentQuotaKb === 0 || estimatedCloudBytes >= studentQuotaKb * 1024);
+
+  const notifyQuotaBlocked = useCallback(() => {
+    const now = Date.now();
+    if (now - lastQuotaToastAtRef.current < 8000) return;
+    lastQuotaToastAtRef.current = now;
+    if (isStoragePaused) {
+      showToast('Cloud storage is paused by developer — saved locally on this device');
+    } else if (studentQuotaKb !== null) {
+      showToast(
+        `Cloud storage limit (${formatStorageQuota(studentQuotaKb)}) reached — delete old items or keep locally`,
+      );
+    }
+  }, [isStoragePaused, studentQuotaKb, showToast]);
 
   const buildSyncedPrefsKey = (rt: string, prefs: UserPreferences) =>
     JSON.stringify({
@@ -200,7 +230,10 @@ export default function App() {
   );
 
   const runCloudWrite = useCallback(
-    (task: (user: User) => Promise<void>) => {
+    (
+      task: (user: User) => Promise<void>,
+      options?: { allowWhenOverQuota?: boolean; projectedState?: AppState },
+    ) => {
       if (
         !hasAppAccess ||
         !googleUser ||
@@ -209,9 +242,30 @@ export default function App() {
       ) {
         return;
       }
+      if (!options?.allowWhenOverQuota && !isDevAdmin && studentQuotaKb !== null) {
+        if (studentQuotaKb === 0) {
+          notifyQuotaBlocked();
+          return;
+        }
+        const bytesToCheck = options?.projectedState
+          ? estimateLocalStateCloudBytes(googleUser.uid, options.projectedState)
+          : estimatedCloudBytes;
+        if (bytesToCheck > studentQuotaKb * 1024) {
+          notifyQuotaBlocked();
+          return;
+        }
+      }
       void task(googleUser).catch(handleCloudError);
     },
-    [hasAppAccess, googleUser, handleCloudError],
+    [
+      hasAppAccess,
+      googleUser,
+      isDevAdmin,
+      studentQuotaKb,
+      estimatedCloudBytes,
+      notifyQuotaBlocked,
+      handleCloudError,
+    ],
   );
 
   useEffect(() => {
@@ -271,7 +325,7 @@ export default function App() {
     const uidToLoad = googleUser.uid;
     hydratedUidRef.current = uidToLoad;
 
-    void loadOrInitializeUserCloudState(googleUser, stateRef.current)
+    void loadOrInitializeUserCloudState(googleUser, stateRef.current, !isStoragePaused)
       .then(({ state: cloudState, migratedLocal }) => {
         if (cancelled) return;
         let nextCloudState = cloudState;
@@ -316,7 +370,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [hasAppAccess, googleUser, accessRecord, handleCloudError, showToast]);
+  }, [hasAppAccess, googleUser, accessRecord, isStoragePaused, handleCloudError, showToast]);
 
   // Apply live developer stream/exam overrides whenever overrideVersion advances
   useEffect(() => {
@@ -388,7 +442,9 @@ export default function App() {
       !hasAppAccess ||
       !googleUser ||
       cloudHydratedUid !== googleUser.uid ||
-      cloudPausedRef.current
+      cloudPausedRef.current ||
+      isStoragePaused ||
+      isOverStorageQuota
     ) {
       return;
     }
@@ -406,7 +462,15 @@ export default function App() {
     }, 1200);
 
     return () => window.clearTimeout(timer);
-  }, [hasAppAccess, googleUser, cloudHydratedUid, syncedPrefsKey, handleCloudError]);
+  }, [
+    hasAppAccess,
+    googleUser,
+    cloudHydratedUid,
+    isStoragePaused,
+    isOverStorageQuota,
+    syncedPrefsKey,
+    handleCloudError,
+  ]);
 
   const handleGoogleSignIn = useCallback(async () => {
     setIsGoogleSigningIn(true);
@@ -773,13 +837,16 @@ export default function App() {
       },
     });
     setState(nextState);
-    runCloudWrite(async (user) => {
-      await Promise.all([
-        createConceptInCloud(user.uid, newConcept),
-        syncProfileStatsInCloud(user.uid, nextState),
-        upsertActivityLogInCloud(user.uid, t, nextState.log[t] || 1),
-      ]);
-    });
+    runCloudWrite(
+      async (user) => {
+        await Promise.all([
+          createConceptInCloud(user.uid, newConcept),
+          syncProfileStatsInCloud(user.uid, nextState),
+          upsertActivityLogInCloud(user.uid, t, nextState.log[t] || 1),
+        ]);
+      },
+      { projectedState: nextState },
+    );
     setActiveModal({ type: 'replay', concept: newConcept });
   };
 
@@ -789,12 +856,19 @@ export default function App() {
       c: state.c.filter((c) => c.id !== id),
     };
     setState(nextState);
-    runCloudWrite(async (user) => {
-      await Promise.all([
-        deleteConceptInCloud(user.uid, id),
-        syncProfileStatsInCloud(user.uid, nextState),
-      ]);
-    });
+    runCloudWrite(
+      async (user) => {
+        if (isStoragePaused) {
+          await deleteConceptInCloud(user.uid, id);
+        } else {
+          await Promise.all([
+            deleteConceptInCloud(user.uid, id),
+            syncProfileStatsInCloud(user.uid, nextState),
+          ]);
+        }
+      },
+      { allowWhenOverQuota: true },
+    );
     showToast('Concept deleted');
   };
 
@@ -853,12 +927,15 @@ export default function App() {
       st: { ...state.st, lm: t },
     };
     setState(nextState);
-    runCloudWrite(async (user) => {
-      await Promise.all([
-        createMistakeInCloud(user.uid, newMistake),
-        syncProfileStatsInCloud(user.uid, nextState),
-      ]);
-    });
+    runCloudWrite(
+      async (user) => {
+        await Promise.all([
+          createMistakeInCloud(user.uid, newMistake),
+          syncProfileStatsInCloud(user.uid, nextState),
+        ]);
+      },
+      { projectedState: nextState },
+    );
     setActiveModal(null);
     showToast('Trap saved to Diary');
   };
@@ -892,12 +969,19 @@ export default function App() {
       m: state.m.filter((m) => m.id !== id),
     };
     setState(nextState);
-    runCloudWrite(async (user) => {
-      await Promise.all([
-        deleteMistakeInCloud(user.uid, id),
-        syncProfileStatsInCloud(user.uid, nextState),
-      ]);
-    });
+    runCloudWrite(
+      async (user) => {
+        if (isStoragePaused) {
+          await deleteMistakeInCloud(user.uid, id);
+        } else {
+          await Promise.all([
+            deleteMistakeInCloud(user.uid, id),
+            syncProfileStatsInCloud(user.uid, nextState),
+          ]);
+        }
+      },
+      { allowWhenOverQuota: true },
+    );
     showToast('Trap removed');
   };
 
@@ -1012,12 +1096,15 @@ export default function App() {
       st: { ...state.st, lm: t },
     };
     setState(nextState);
-    runCloudWrite(async (user) => {
-      await Promise.all([
-        createMistakeInCloud(user.uid, newTrap),
-        syncProfileStatsInCloud(user.uid, nextState),
-      ]);
-    });
+    runCloudWrite(
+      async (user) => {
+        await Promise.all([
+          createMistakeInCloud(user.uid, newTrap),
+          syncProfileStatsInCloud(user.uid, nextState),
+        ]);
+      },
+      { projectedState: nextState },
+    );
     showToast('Saved to Trap Diary');
   };
 
@@ -1043,7 +1130,9 @@ export default function App() {
   const handleImportJSON = (data: AppState) => {
     lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(data.rt, data.prefs);
     setState(data);
-    runCloudWrite((user) => clearAndReplaceCloudState(user, data));
+    runCloudWrite((user) => clearAndReplaceCloudState(user, data), {
+      projectedState: data,
+    });
     showToast('Backup restored');
   };
 
@@ -1066,12 +1155,15 @@ export default function App() {
     };
 
     setState(nextState);
-    runCloudWrite(async (user) => {
-      await Promise.all([
-        upsertBacklogLogInCloud(user.uid, entry),
-        syncProfileStatsInCloud(user.uid, nextState),
-      ]);
-    });
+    runCloudWrite(
+      async (user) => {
+        await Promise.all([
+          upsertBacklogLogInCloud(user.uid, entry),
+          syncProfileStatsInCloud(user.uid, nextState),
+        ]);
+      },
+      { projectedState: nextState },
+    );
     setActiveModal(null);
     showToast(`Backlog logged for today (${total} pending)`);
   };
@@ -1117,12 +1209,15 @@ export default function App() {
     };
 
     setState(nextState);
-    runCloudWrite(async (user) => {
-      await Promise.all([
-        upsertBacklogLogInCloud(user.uid, updatedEntry),
-        syncProfileStatsInCloud(user.uid, nextState),
-      ]);
-    });
+    runCloudWrite(
+      async (user) => {
+        await Promise.all([
+          upsertBacklogLogInCloud(user.uid, updatedEntry),
+          syncProfileStatsInCloud(user.uid, nextState),
+        ]);
+      },
+      { projectedState: nextState },
+    );
   };
 
   const handleDeleteBacklogEntry = (date: string) => {
@@ -1131,12 +1226,19 @@ export default function App() {
       bl: state.bl.filter((e) => e.date !== date),
     };
     setState(nextState);
-    runCloudWrite(async (user) => {
-      await Promise.all([
-        deleteBacklogLogInCloud(user.uid, date),
-        syncProfileStatsInCloud(user.uid, nextState),
-      ]);
-    });
+    runCloudWrite(
+      async (user) => {
+        if (isStoragePaused) {
+          await deleteBacklogLogInCloud(user.uid, date);
+        } else {
+          await Promise.all([
+            deleteBacklogLogInCloud(user.uid, date),
+            syncProfileStatsInCloud(user.uid, nextState),
+          ]);
+        }
+      },
+      { allowWhenOverQuota: true },
+    );
     showToast('Backlog entry deleted');
   };
 
@@ -1169,7 +1271,10 @@ export default function App() {
     };
     lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(clearedState.rt, clearedState.prefs);
     setState(clearedState);
-    runCloudWrite((user) => clearAndReplaceCloudState(user, clearedState));
+    runCloudWrite(
+      (user) => clearAndReplaceCloudState(user, clearedState, !isStoragePaused),
+      { allowWhenOverQuota: true },
+    );
     setReviewSession(null);
     setDrillSession(null);
     showToast(googleUser ? 'All synced data cleared' : 'All local data cleared');
@@ -1189,7 +1294,9 @@ export default function App() {
     };
     lastSyncedPrefsKeyRef.current = buildSyncedPrefsKey(seedState.rt, seedState.prefs);
     setState(seedState);
-    runCloudWrite((user) => clearAndReplaceCloudState(user, seedState));
+    runCloudWrite((user) => clearAndReplaceCloudState(user, seedState), {
+      projectedState: seedState,
+    });
     showToast(`Sample ${getStreamConfig(state.prefs.stream).shortLabel} pack loaded`);
   };
 
@@ -1746,6 +1853,11 @@ export default function App() {
               onImportJSON={handleImportJSON}
               onClearAll={handleClearAll}
               onLoadSample={handleLoadSample}
+              cloudStorageInfo={{
+                usedBytes: estimatedCloudBytes,
+                quotaKb: studentQuotaKb,
+                isDevAdmin,
+              }}
               onToast={showToast}
             />
           ) : (

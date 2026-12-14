@@ -8,6 +8,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  HardDrive,
   KeyRound,
   LogOut,
   Minus,
@@ -38,7 +39,12 @@ import {
   getStreamConfig,
   getSubjectsForStream,
 } from '../utils/streams';
-import { isDeveloperAccount } from '../utils/firestoreSync';
+import {
+  formatBytesCompact,
+  formatMegabytes,
+  formatStorageQuota,
+  isDeveloperAccount,
+} from '../utils/firestoreSync';
 import {
   GEMINI_API_KEY_PORTAL_URL,
   clearStudentApiKey,
@@ -70,6 +76,11 @@ interface SettingsViewProps {
   onImportJSON: (data: AppState) => void;
   onClearAll: () => void;
   onLoadSample: () => void;
+  cloudStorageInfo?: {
+    usedBytes: number;
+    quotaKb: number | null;
+    isDevAdmin: boolean;
+  };
   onToast: (msg: string) => void;
 }
 
@@ -92,6 +103,7 @@ export function SettingsView({
   onImportJSON,
   onClearAll,
   onLoadSample,
+  cloudStorageInfo,
   onToast,
 }: SettingsViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -862,6 +874,82 @@ export function SettingsView({
                 </>
               )}
             </div>
+
+            {/* Read-only Cloud Storage Allocation Meter */}
+            {googleUser && cloudStorageInfo && (() => {
+              const { usedBytes, quotaKb, isDevAdmin: isAdminUser } = cloudStorageInfo;
+              const isPaused = !isAdminUser && quotaKb === 0;
+              const quotaBytes = !isAdminUser && quotaKb !== null ? quotaKb * 1024 : 0;
+              const usedPct =
+                !isAdminUser && quotaBytes > 0
+                  ? Math.min(100, Math.round((usedBytes / quotaBytes) * 100))
+                  : isPaused
+                    ? 100
+                    : 0;
+              const isFull = !isAdminUser && quotaBytes > 0 && usedBytes >= quotaBytes;
+
+              return (
+                <div className="rounded-xl liquid-glass-inset px-4 py-3.5 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
+                    <span className="inline-flex items-center gap-1.5 font-bold text-slate-900 dark:text-white">
+                      <HardDrive className="w-3.5 h-3.5 ui-accent-text" />
+                      Cloud storage access
+                    </span>
+                    {isAdminUser ? (
+                      <span className="font-semibold ui-accent-text">
+                        {formatBytesCompact(usedBytes)} · Unlimited (Developer)
+                      </span>
+                    ) : isPaused ? (
+                      <span className="font-bold text-rose-600 dark:text-rose-400">
+                        Paused by developer (0 MB)
+                      </span>
+                    ) : (
+                      <span
+                        className={`font-semibold ${
+                          isFull
+                            ? 'text-rose-600 dark:text-rose-400'
+                            : usedPct >= 75
+                              ? 'text-amber-600 dark:text-amber-400'
+                              : 'text-slate-700 dark:text-slate-200'
+                        }`}
+                      >
+                        {formatMegabytes(usedBytes, 3)} / {formatStorageQuota(quotaKb ?? 0)} ({usedPct}%)
+                      </span>
+                    )}
+                  </div>
+
+                  {!isAdminUser && (
+                    <>
+                      <div className="h-1.5 rounded-full bg-slate-900/10 dark:bg-white/10 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all ${
+                            isPaused || isFull
+                              ? 'bg-rose-600 dark:bg-rose-400'
+                              : usedPct >= 75
+                                ? 'bg-amber-500 dark:bg-amber-400'
+                                : 'bg-indigo-600 dark:bg-indigo-400'
+                          }`}
+                          style={{ width: `${Math.max(usedBytes > 0 || isPaused ? 2 : 0, usedPct)}%` }}
+                        />
+                      </div>
+                      {isPaused ? (
+                        <p className="text-[11px] text-rose-700 dark:text-rose-300 leading-relaxed">
+                          New cloud writes are currently paused for your account. Your study data still saves locally on this device, and you can delete old records or contact the developer to request storage.
+                        </p>
+                      ) : isFull ? (
+                        <p className="text-[11px] text-rose-700 dark:text-rose-300 leading-relaxed">
+                          You have reached your assigned cloud storage limit. Delete old records to free up cloud space, or message the developer to request a higher limit.
+                        </p>
+                      ) : (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                          Your cloud storage limit is managed by the developer. Attached diagram photos stay on this device and do not count toward your cloud quota.
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* Clean Unboxed Storage Summary */}
             <div className="rounded-xl liquid-glass-inset px-4 py-3.5 text-xs text-slate-600 dark:text-slate-300 tabular-nums flex flex-wrap items-center gap-x-2 gap-y-1.5">

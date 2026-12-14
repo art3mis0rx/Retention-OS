@@ -257,7 +257,7 @@ export interface MaterialYouPaletteDefinition {
 
 export const DEFAULT_MATERIAL_YOU_CONFIG: MaterialYouConfig = {
   seed: 'terracotta',
-  cornerRadius: 28,
+  cornerRadius: 20,
   tonalElevation: 60,
 };
 
