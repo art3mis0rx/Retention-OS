@@ -200,9 +200,9 @@ export function BacklogView({
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sanctuary-reveal">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 dark:text-white">
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold text-slate-900 dark:text-white leading-tight">
             Backlog Tracker
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 tabular-nums">

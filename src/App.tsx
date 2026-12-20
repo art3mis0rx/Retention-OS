@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
+import { MotionConfig, motion } from 'motion/react';
 import {
   BookOpen,
   Code2,
@@ -90,6 +91,7 @@ import { AuthAccessGate } from './components/AuthAccessGate';
 import { DeveloperView } from './components/DeveloperView';
 import { DeveloperAnnouncementModal } from './components/DeveloperAnnouncementModal';
 import { AboutView } from './components/AboutView';
+import { BUILD_INFO } from './utils/buildInfo';
 import {
   clearAccessToken,
   connectGoogleCalendar,
@@ -1517,7 +1519,17 @@ export default function App() {
   const brandPrefix = getBrandPrefix(state.prefs.stream, state.prefs.examTarget);
 
   return (
+    <MotionConfig reducedMotion="user">
     <div className="min-h-dvh flex flex-col md:flex-row relative overflow-x-hidden text-slate-900 dark:text-slate-100">
+      {/* Calm breathing ambient warmth & subtle tactile surface grain */}
+      {isSolidTheme && hasAppAccess && googleUser && (
+        <div aria-hidden="true" className="fixed inset-0 -z-10 pointer-events-none overflow-hidden select-none">
+          <div className="absolute -inset-[18%] sanctuary-ambient-bg sanctuary-orb-a" />
+          <div className="absolute -inset-[18%] sanctuary-ambient-bg-alt sanctuary-orb-b" />
+        </div>
+      )}
+      {hasAppAccess && googleUser && <div aria-hidden="true" className="sanctuary-grain" />}
+
       {/* High-Definition Sculptural Prism Studio Backdrop & Crisp Optical Grid (Liquid Glass mode only) */}
       {isGlassTheme && (
         <div className="fixed inset-0 -z-10 pointer-events-none overflow-hidden select-none">
@@ -1582,7 +1594,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => navigate('home')}
-            className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap cursor-pointer"
+            className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-white whitespace-nowrap cursor-pointer"
           >
             {brandPrefix}{' '}
             <span
@@ -1759,7 +1771,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => navigate('home')}
-              className="text-lg font-extrabold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
+              className="font-display text-lg font-semibold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0 cursor-pointer"
             >
               {brandPrefix}{' '}
               <span
@@ -1953,8 +1965,14 @@ export default function App() {
       )}
 
       {/* Main Workspace Column */}
-      <div className="flex-1 min-w-0 flex flex-col">
+      <div className="flex-1 min-w-0 flex flex-col relative z-10">
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          <motion.div
+            key={reviewSession ? 'review-session' : view}
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+          >
           {reviewSession ? (
             <ReviewSessionView
               session={reviewSession}
@@ -2107,15 +2125,27 @@ export default function App() {
               onToast={showToast}
             />
           )}
+          </motion.div>
         </main>
 
         {/* Quiet Luminous Footer */}
         <footer className="border-t border-slate-900/10 dark:border-white/12 py-5 mt-8">
           <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-wrap items-center justify-between gap-4 text-xs text-slate-600 dark:text-slate-300">
-            <span className="inline-flex items-center gap-1.5 font-medium">
-              <Flame className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-              {brandPrefix} Recall OS · 1-3-7-21 Active Recall Scheduler
-            </span>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Flame className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
+                {brandPrefix} Recall OS · 1-3-7-21 Active Recall
+              </span>
+              <span aria-hidden="true" className="text-slate-400 dark:text-slate-500">·</span>
+              <button
+                type="button"
+                onClick={() => navigate('about')}
+                title="View release details and build count"
+                className="font-mono text-[11px] text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition-colors tabular-nums cursor-pointer"
+              >
+                {BUILD_INFO.footerLabel}
+              </button>
+            </div>
             <div className="flex items-center gap-5">
               <PWAInstallButton variant="footer" />
               <button
@@ -2273,5 +2303,6 @@ export default function App() {
         </div>
       )}
     </div>
+    </MotionConfig>
   );
 }

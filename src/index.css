@@ -3,6 +3,7 @@
 
 @theme {
   --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-serif: "Fraunces", Georgia, "Times New Roman", serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
@@ -2086,5 +2087,195 @@ html[data-ui="obsidian-focus"] .ui-highlight-card {
     border-bottom-right-radius: var(--th-radius);
   }
 }
+/* ==========================================================================
+   Calm Editorial Sanctuary — Typography, Grain, Breathing Ambience & Motion
+   ========================================================================== */
 
+.font-display {
+  font-family: var(--font-serif);
+  font-optical-sizing: auto;
+  letter-spacing: -0.02em;
+}
 
+.sanctuary-grain {
+  pointer-events: none;
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  opacity: 0.028;
+  background-image: radial-gradient(rgba(34, 25, 22, 0.7) 0.5px, transparent 0.5px);
+  background-size: 4px 4px;
+}
+
+.dark .sanctuary-grain {
+  opacity: 0.036;
+  background-image: radial-gradient(rgba(255, 244, 234, 0.55) 0.5px, transparent 0.5px);
+}
+
+@keyframes sanctuary-breathe-slow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+    opacity: 0.42;
+  }
+  50% {
+    transform: translate3d(1.5%, -2%, 0) scale(1.07);
+    opacity: 0.62;
+  }
+}
+
+@keyframes sanctuary-breathe-alt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1.03);
+    opacity: 0.34;
+  }
+  50% {
+    transform: translate3d(-2%, 1.5%, 0) scale(0.96);
+    opacity: 0.52;
+  }
+}
+
+@keyframes sanctuary-rise {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 14px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes sanctuary-soft-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.sanctuary-orb-a {
+  animation: sanctuary-breathe-slow 18s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.sanctuary-orb-b {
+  animation: sanctuary-breathe-alt 22s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.sanctuary-ambient-bg {
+  background: radial-gradient(
+    ellipse 62% 54% at 16% 12%,
+    color-mix(in srgb, var(--m3-primary, #9C4228) 14%, transparent) 0%,
+    transparent 70%
+  );
+}
+
+html[data-ui="paper-editorial"] .sanctuary-ambient-bg,
+html[data-ui="nordic-slate"] .sanctuary-ambient-bg,
+html[data-ui="obsidian-focus"] .sanctuary-ambient-bg {
+  background: radial-gradient(
+    ellipse 62% 54% at 16% 12%,
+    color-mix(in srgb, var(--th-primary, #1E3A5F) 13%, transparent) 0%,
+    transparent 70%
+  );
+}
+
+html[data-ui="liquid-glass"] .sanctuary-ambient-bg {
+  background: radial-gradient(
+    ellipse 62% 54% at 16% 12%,
+    rgba(99, 102, 241, 0.16) 0%,
+    transparent 70%
+  );
+}
+
+.sanctuary-ambient-bg-alt {
+  background: radial-gradient(
+    ellipse 55% 48% at 86% 84%,
+    color-mix(in srgb, var(--m3-primary, #9C4228) 11%, transparent) 0%,
+    transparent 72%
+  );
+}
+
+html[data-ui="paper-editorial"] .sanctuary-ambient-bg-alt,
+html[data-ui="nordic-slate"] .sanctuary-ambient-bg-alt,
+html[data-ui="obsidian-focus"] .sanctuary-ambient-bg-alt {
+  background: radial-gradient(
+    ellipse 55% 48% at 86% 84%,
+    color-mix(in srgb, var(--th-primary, #1E3A5F) 10%, transparent) 0%,
+    transparent 72%
+  );
+}
+
+html[data-ui="liquid-glass"] .sanctuary-ambient-bg-alt {
+  background: radial-gradient(
+    ellipse 55% 48% at 86% 84%,
+    rgba(192, 132, 252, 0.14) 0%,
+    transparent 72%
+  );
+}
+
+/* Staggered GPU-composited reveals */
+.sanctuary-reveal {
+  animation: sanctuary-rise 520ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.sanctuary-reveal-1 { animation-delay: 40ms; }
+.sanctuary-reveal-2 { animation-delay: 95ms; }
+.sanctuary-reveal-3 { animation-delay: 150ms; }
+.sanctuary-reveal-4 { animation-delay: 205ms; }
+.sanctuary-reveal-5 { animation-delay: 260ms; }
+.sanctuary-reveal-6 { animation-delay: 315ms; }
+
+/* Tactile card calm hover lift (subtle, grounded, compositor-only) */
+.sanctuary-card {
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 200ms ease,
+    box-shadow 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 200ms ease;
+}
+
+@media (hover: hover) {
+  .sanctuary-card:hover {
+    transform: translate3d(0, -1.5px, 0);
+  }
+}
+
+.sanctuary-card:active {
+  transform: translate3d(0, 0, 0) scale(0.996);
+}
+
+/* Subtle breathing aura on warm sanctuary accent buttons */
+.sanctuary-press {
+  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, opacity 160ms ease;
+}
+.sanctuary-press:active:not(:disabled) {
+  transform: scale(0.975);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sanctuary-orb-a,
+  .sanctuary-orb-b,
+  .sanctuary-reveal {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .sanctuary-card,
+  .sanctuary-press {
+    transition-duration: 0.01ms !important;
+  }
+
+  .sanctuary-card:hover,
+  .sanctuary-card:active,
+  .sanctuary-press:active {
+    transform: none !important;
+  }
+}
+
+/* Subtle calm scrollbars */
+.sanctuary-divider {
+  border-color: color-mix(in srgb, currentColor 10%, transparent);
+}

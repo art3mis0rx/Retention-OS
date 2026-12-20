@@ -19,7 +19,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
-      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
+      href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600;9..144,700&family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap"
       rel="stylesheet"
     />
     <script>
@@ -31,8 +31,9 @@
             if (parsed.prefs.theme === 'dark') {
               document.documentElement.classList.add('dark');
             }
-            if (parsed.prefs.uiStyle === 'liquid-glass') {
-              document.documentElement.setAttribute('data-ui', 'liquid-glass');
+            var allowed = ['material-you', 'liquid-glass', 'paper-editorial', 'nordic-slate', 'obsidian-focus'];
+            if (parsed.prefs.uiStyle && allowed.indexOf(parsed.prefs.uiStyle) !== -1) {
+              document.documentElement.setAttribute('data-ui', parsed.prefs.uiStyle);
             }
           }
         }

@@ -2,12 +2,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Check,
+  ChevronDown,
+  ChevronUp,
   Copy,
   Eye,
   EyeOff,
   Image as ImageIcon,
+  Palette,
   RefreshCw,
+  RotateCcw,
   RotateCw,
+  SlidersHorizontal,
   Smartphone,
   Trash2,
 } from 'lucide-react';
@@ -19,7 +24,23 @@ import {
   rotateWidgetFeedInCloud,
   syncWidgetFeedInCloud,
 } from '../utils/firestoreSync';
-import { buildBacklogWidgetSvg } from '../utils/widgetChart';
+import {
+  MATERIAL_YOU_PALETTES,
+  UI_THEME_DEFINITIONS,
+  getMaterialYouPalette,
+  getUiThemeDefinition,
+} from '../utils/scheduler';
+import {
+  DEFAULT_WIDGET_OPTIONS,
+  buildBacklogWidgetSvg,
+  serializeWidgetQueryParams,
+  type WidgetChartDays,
+  type WidgetChartOptions,
+  type WidgetChartSeed,
+  type WidgetChartSize,
+  type WidgetChartStyle,
+  type WidgetTextScale,
+} from '../utils/widgetChart';
 
 interface BacklogWidgetFeedCardProps {
   googleUser: User | null;
@@ -27,6 +48,143 @@ interface BacklogWidgetFeedCardProps {
   isStoragePaused: boolean;
   onTokenChange: (token: string | null) => void;
   onToast: (msg: string) => void;
+}
+
+const CUSTOMIZER_STORAGE_KEY = 'recall_widget_customizer_v1';
+
+interface StoredCustomizerState {
+  matchAppTheme: boolean;
+  customTheme: 'dark' | 'light';
+  customStyle: WidgetChartStyle;
+  customSeed: WidgetChartSeed;
+  size: WidgetChartSize;
+  textScale: WidgetTextScale;
+  days: WidgetChartDays;
+  bgOpacity: number;
+  radius: number;
+  strokeWidth: number;
+  accentHex: string;
+  title: string;
+  showHeader: boolean;
+  showDelta: boolean;
+  showGrid: boolean;
+  showDots: boolean;
+  showSubjects: boolean;
+  showBorder: boolean;
+}
+
+const SIZE_OPTIONS: Array<{ id: WidgetChartSize; label: string; hint: string }> = [
+  { id: '4x3', label: '4×3', hint: 'Balanced (default)' },
+  { id: '4x2', label: '4×2', hint: 'Wide strip' },
+  { id: '4x4', label: '4×4', hint: 'Full card' },
+  { id: '2x2', label: '2×2', hint: 'Compact square' },
+];
+
+const SCALE_OPTIONS: Array<{ id: WidgetTextScale; label: string }> = [
+  { id: 'normal', label: 'Normal' },
+  { id: 'large', label: 'Large' },
+  { id: 'xl', label: 'XL' },
+];
+
+const DAY_OPTIONS: WidgetChartDays[] = [7, 14, 30];
+
+const ACCENT_SWATCHES: Array<{ hex: string; label: string }> = [
+  { hex: '6366f1', label: 'Indigo' },
+  { hex: '0ea5e9', label: 'Sky' },
+  { hex: '10b981', label: 'Emerald' },
+  { hex: 'f59e0b', label: 'Amber' },
+  { hex: 'e11d48', label: 'Rose' },
+  { hex: 'a855f7', label: 'Violet' },
+];
+
+const VISIBILITY_TOGGLES: Array<{
+  key: 'showHeader' | 'showDelta' | 'showGrid' | 'showDots' | 'showSubjects' | 'showBorder';
+  label: string;
+}> = [
+  { key: 'showHeader', label: 'Header & date' },
+  { key: 'showDelta', label: 'Trend delta' },
+  { key: 'showGrid', label: 'Grid lines' },
+  { key: 'showDots', label: 'Data points' },
+  { key: 'showSubjects', label: 'Subject breakdown' },
+  { key: 'showBorder', label: 'Card border' },
+];
+
+function createDefaultCustomizer(state: AppState): StoredCustomizerState {
+  return {
+    matchAppTheme: true,
+    customTheme: state.prefs.theme,
+    customStyle: state.prefs.uiStyle,
+    customSeed: state.prefs.materialYou.seed,
+    size: DEFAULT_WIDGET_OPTIONS.size,
+    textScale: DEFAULT_WIDGET_OPTIONS.textScale,
+    days: DEFAULT_WIDGET_OPTIONS.days,
+    bgOpacity: DEFAULT_WIDGET_OPTIONS.bgOpacity,
+    radius: DEFAULT_WIDGET_OPTIONS.radius,
+    strokeWidth: DEFAULT_WIDGET_OPTIONS.strokeWidth,
+    accentHex: '',
+    title: '',
+    showHeader: DEFAULT_WIDGET_OPTIONS.showHeader,
+    showDelta: DEFAULT_WIDGET_OPTIONS.showDelta,
+    showGrid: DEFAULT_WIDGET_OPTIONS.showGrid,
+    showDots: DEFAULT_WIDGET_OPTIONS.showDots,
+    showSubjects: DEFAULT_WIDGET_OPTIONS.showSubjects,
+    showBorder: DEFAULT_WIDGET_OPTIONS.showBorder,
+  };
+}
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  const n = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+function loadCustomizer(state: AppState): StoredCustomizerState {
+  const fallback = createDefaultCustomizer(state);
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const raw = window.localStorage.getItem(CUSTOMIZER_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<StoredCustomizerState>;
+    const validSizes: WidgetChartSize[] = ['4x3', '4x2', '4x4', '2x2'];
+    const validScales: WidgetTextScale[] = ['normal', 'large', 'xl'];
+    const validDays: WidgetChartDays[] = [7, 14, 30];
+    const validStyles = UI_THEME_DEFINITIONS.map((t) => t.id) as WidgetChartStyle[];
+    const validSeeds = MATERIAL_YOU_PALETTES.map((p) => p.id) as WidgetChartSeed[];
+    const accentRaw = typeof parsed.accentHex === 'string' ? parsed.accentHex.replace(/^#/, '').trim() : '';
+
+    return {
+      matchAppTheme: typeof parsed.matchAppTheme === 'boolean' ? parsed.matchAppTheme : fallback.matchAppTheme,
+      customTheme: parsed.customTheme === 'light' || parsed.customTheme === 'dark' ? parsed.customTheme : fallback.customTheme,
+      customStyle: validStyles.includes(parsed.customStyle as WidgetChartStyle)
+        ? (parsed.customStyle as WidgetChartStyle)
+        : fallback.customStyle,
+      customSeed: validSeeds.includes(parsed.customSeed as WidgetChartSeed)
+        ? (parsed.customSeed as WidgetChartSeed)
+        : fallback.customSeed,
+      size: validSizes.includes(parsed.size as WidgetChartSize)
+        ? (parsed.size as WidgetChartSize)
+        : fallback.size,
+      textScale: validScales.includes(parsed.textScale as WidgetTextScale)
+        ? (parsed.textScale as WidgetTextScale)
+        : fallback.textScale,
+      days: validDays.includes(parsed.days as WidgetChartDays)
+        ? (parsed.days as WidgetChartDays)
+        : fallback.days,
+      bgOpacity: clampInt(parsed.bgOpacity, 0, 100, fallback.bgOpacity),
+      radius: clampInt(parsed.radius, 0, 44, fallback.radius),
+      strokeWidth: clampInt(parsed.strokeWidth, 2, 6, fallback.strokeWidth),
+      accentHex: /^[a-f0-9]{6}$/i.test(accentRaw) ? accentRaw.toLowerCase() : '',
+      title: typeof parsed.title === 'string' ? parsed.title.slice(0, 32) : '',
+      showHeader: typeof parsed.showHeader === 'boolean' ? parsed.showHeader : fallback.showHeader,
+      showDelta: typeof parsed.showDelta === 'boolean' ? parsed.showDelta : fallback.showDelta,
+      showGrid: typeof parsed.showGrid === 'boolean' ? parsed.showGrid : fallback.showGrid,
+      showDots: typeof parsed.showDots === 'boolean' ? parsed.showDots : fallback.showDots,
+      showSubjects: typeof parsed.showSubjects === 'boolean' ? parsed.showSubjects : fallback.showSubjects,
+      showBorder: typeof parsed.showBorder === 'boolean' ? parsed.showBorder : fallback.showBorder,
+    };
+  } catch {
+    return fallback;
+  }
 }
 
 function maskToken(token: string): string {
@@ -61,10 +219,56 @@ export function BacklogWidgetFeedCard({
   const [showUrl, setShowUrl] = useState(false);
   const [confirmDisable, setConfirmDisable] = useState(false);
   const [copiedKey, setCopiedKey] = useState<'url' | 'formula' | 'chart' | null>(null);
-  const [chartTheme, setChartTheme] = useState<'dark' | 'light'>('dark');
-  const [chartDays, setChartDays] = useState<14 | 30>(30);
+  const [customizerOpen, setCustomizerOpen] = useState(false);
+  const [customizer, setCustomizer] = useState<StoredCustomizerState>(() => loadCustomizer(state));
   const [endpointStatus, setEndpointStatus] = useState<'checking' | 'ok' | 'missing' | 'error'>('checking');
   const [endpointCode, setEndpointCode] = useState<number | null>(null);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CUSTOMIZER_STORAGE_KEY, JSON.stringify(customizer));
+    } catch {
+      // Ignore storage quota issues
+    }
+  }, [customizer]);
+
+  const updateCustomizer = useCallback((patch: Partial<StoredCustomizerState>) => {
+    setCustomizer((prev) => ({ ...prev, ...patch }));
+  }, []);
+
+  const effectiveOpts = useMemo<WidgetChartOptions>(() => {
+    const theme = customizer.matchAppTheme ? state.prefs.theme : customizer.customTheme;
+    const style = customizer.matchAppTheme ? state.prefs.uiStyle : customizer.customStyle;
+    const seed = customizer.matchAppTheme ? state.prefs.materialYou.seed : customizer.customSeed;
+    return {
+      theme,
+      style,
+      seed,
+      size: customizer.size,
+      textScale: customizer.textScale,
+      days: customizer.days,
+      bgOpacity: customizer.bgOpacity,
+      radius: customizer.radius,
+      strokeWidth: customizer.strokeWidth,
+      accentHex: customizer.accentHex,
+      title: customizer.title,
+      showHeader: customizer.showHeader,
+      showDelta: customizer.showDelta,
+      showGrid: customizer.showGrid,
+      showDots: customizer.showDots,
+      showSubjects: customizer.showSubjects,
+      showBorder: customizer.showBorder,
+    };
+  }, [customizer, state.prefs.theme, state.prefs.uiStyle, state.prefs.materialYou.seed]);
+
+  const activeThemeLabel = useMemo(() => {
+    const def = getUiThemeDefinition(effectiveOpts.style);
+    if (effectiveOpts.style === 'material-you') {
+      const m3 = getMaterialYouPalette(effectiveOpts.seed);
+      return `${def.name} · ${m3.name}`;
+    }
+    return def.name;
+  }, [effectiveOpts.style, effectiveOpts.seed]);
 
   const loadFeed = useCallback(async () => {
     if (!googleUser?.uid) {
@@ -87,21 +291,20 @@ export function BacklogWidgetFeedCard({
     void loadFeed();
   }, [loadFeed]);
 
-  const origin =
-    typeof window !== 'undefined' ? window.location.origin : '';
-  const isPreviewHost =
-    /^https?:\/\/ais-(dev|pre)-/i.test(origin);
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const isPreviewHost = /^https?:\/\/ais-(dev|pre)-/i.test(origin);
+  const queryStr = useMemo(() => serializeWidgetQueryParams(effectiveOpts), [effectiveOpts]);
+
   const feedUrl = feed ? `${origin}/api/widget/backlog/${feed.token}` : '';
   const maskedUrl = feed ? `${origin}/api/widget/backlog/${maskToken(feed.token)}` : '';
   const kwgtTotalFormula = feedUrl ? `$wg("${feedUrl}", json, .total)$` : '';
   const chartPngUrl = feed
-    ? `${origin}/api/widget/backlog/${feed.token}/chart.png?theme=${chartTheme}&days=${chartDays}`
+    ? `${origin}/api/widget/backlog/${feed.token}/chart.png?${queryStr}`
     : '';
   const maskedChartUrl = feed
-    ? `${origin}/api/widget/backlog/${maskToken(feed.token)}/chart.png?theme=${chartTheme}&days=${chartDays}`
+    ? `${origin}/api/widget/backlog/${maskToken(feed.token)}/chart.png?${queryStr}`
     : '';
 
-  // Render instant preview directly from synced feed data (works offline, on PWA, and before redeploy)
   const previewSrc = useMemo(() => {
     if (!feed) return '';
     const bySub: Record<string, number> = {};
@@ -120,12 +323,11 @@ export function BacklogWidgetFeedCard({
         history: feed.history ?? [],
         updatedAt: new Date(feed.updatedAtMs ?? Date.now()).toISOString(),
       },
-      { theme: chartTheme, days: chartDays },
+      effectiveOpts,
     );
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  }, [feed, chartTheme, chartDays]);
+  }, [feed, effectiveOpts]);
 
-  // Check whether the hosted /api/widget/backlog PNG endpoint is actually deployed and healthy
   useEffect(() => {
     if (!feed || isPreviewHost || !chartPngUrl) {
       setEndpointStatus('checking');
@@ -159,9 +361,7 @@ export function BacklogWidgetFeedCard({
     };
   }, [feed, isPreviewHost, chartPngUrl]);
 
-  const subjectKeys = feed
-    ? Object.keys(feed.bySub).slice(0, 3)
-    : [];
+  const subjectKeys = feed ? Object.keys(feed.bySub).slice(0, 3) : [];
 
   const handleCopy = async (text: string, key: 'url' | 'formula' | 'chart') => {
     if (!text) return;
@@ -173,11 +373,70 @@ export function BacklogWidgetFeedCard({
         key === 'url'
           ? 'Widget feed URL copied'
           : key === 'chart'
-            ? 'Widget graph image URL copied'
+            ? 'Customized widget graph URL copied'
             : 'KWGT formula copied',
       );
     } catch {
       onToast('Could not copy automatically — reveal and select the text');
+    }
+  };
+
+  const handlePreset = (preset: 'large-4x3' | 'minimal' | 'compact' | 'reset') => {
+    if (preset === 'reset') {
+      setCustomizer(createDefaultCustomizer(state));
+      onToast('Widget reset to default 4×3 Large');
+      return;
+    }
+    if (preset === 'large-4x3') {
+      updateCustomizer({
+        size: '4x3',
+        textScale: 'large',
+        days: 30,
+        bgOpacity: 100,
+        radius: 26,
+        strokeWidth: 4,
+        showHeader: true,
+        showDelta: true,
+        showGrid: true,
+        showDots: true,
+        showSubjects: true,
+        showBorder: true,
+      });
+      onToast('Applied Large 4×3 preset');
+      return;
+    }
+    if (preset === 'minimal') {
+      updateCustomizer({
+        size: '4x3',
+        textScale: 'xl',
+        bgOpacity: 0,
+        strokeWidth: 5,
+        showHeader: true,
+        showDelta: false,
+        showGrid: false,
+        showDots: true,
+        showSubjects: false,
+        showBorder: false,
+      });
+      onToast('Applied Minimal Clear preset');
+      return;
+    }
+    if (preset === 'compact') {
+      updateCustomizer({
+        size: '2x2',
+        textScale: 'large',
+        days: 14,
+        bgOpacity: 92,
+        radius: 28,
+        strokeWidth: 4,
+        showHeader: true,
+        showDelta: true,
+        showGrid: false,
+        showDots: true,
+        showSubjects: true,
+        showBorder: true,
+      });
+      onToast('Applied Compact 2×2 preset');
     }
   };
 
@@ -229,11 +488,7 @@ export function BacklogWidgetFeedCard({
     if (!googleUser?.uid || !feed) return;
     setBusy('rotate');
     try {
-      const nextFeed = await rotateWidgetFeedInCloud(
-        googleUser.uid,
-        feed.token,
-        state,
-      );
+      const nextFeed = await rotateWidgetFeedInCloud(googleUser.uid, feed.token, state);
       setFeed(nextFeed);
       setShowUrl(true);
       onTokenChange(nextFeed.token);
@@ -262,16 +517,21 @@ export function BacklogWidgetFeedCard({
     }
   };
 
+  const previewBackdropClass =
+    customizer.bgOpacity < 100
+      ? 'bg-[radial-gradient(circle_at_1px_1px,rgba(148,163,184,0.38)_1px,transparent_0)] [background-size:16px_16px] bg-slate-200/70 dark:bg-slate-800/70 p-2'
+      : '';
+
   return (
-    <section className="liquid-glass p-6 space-y-4">
-      <div className="flex items-start gap-2.5">
-        <Smartphone className="w-4 h-4 ui-accent-text shrink-0 mt-0.5" />
-        <div>
+    <section className="liquid-glass sanctuary-card p-6 space-y-5">
+      <div className="flex items-start gap-3">
+        <Smartphone className="w-4 h-4 ui-accent-text shrink-0 mt-1" />
+        <div className="min-w-0">
           <h2 className="text-base font-bold text-slate-900 dark:text-white">
-            Backlog widget feed
+            Home-screen backlog widget
           </h2>
           <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-            Creates a private read-only JSON link for home-screen widgets like KWGT on Android. Shares only your backlog count and subject totals — never your email, name, or notes.
+            Built for crisp 4×3 readability on your phone. Tune size, text scale, opacity, colors, and visible elements — every change updates the live preview and Graph URL immediately.
           </p>
         </div>
       </div>
@@ -295,7 +555,7 @@ export function BacklogWidgetFeedCard({
               type="button"
               disabled={busy !== null}
               onClick={() => void handleEnable()}
-              className="w-full min-h-[42px] inline-flex items-center justify-center gap-2 ui-btn-primary px-4 py-2 text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
+              className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 ui-btn-primary sanctuary-press px-4 py-2 text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-60"
             >
               <Smartphone className="w-4 h-4 shrink-0" />
               {busy === 'enable' ? 'Creating private link...' : 'Enable read-only widget feed'}
@@ -303,11 +563,11 @@ export function BacklogWidgetFeedCard({
           )}
         </div>
       ) : (
-        <div className="space-y-3.5">
-          {/* Status line */}
-          <div className="rounded-xl liquid-glass-inset px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs tabular-nums">
-            <span className="font-bold text-emerald-700 dark:text-emerald-300">
-              Active · {feed.total} pending
+        <div className="space-y-4">
+          {/* Quiet inline metadata row */}
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-900/10 dark:border-white/10 text-xs tabular-nums">
+            <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+              Live · {feed.total} pending
             </span>
             <span className="text-[11px] text-slate-600 dark:text-slate-300">
               Synced {formatSyncTime(feed.updatedAtMs)}
@@ -315,54 +575,441 @@ export function BacklogWidgetFeedCard({
           </div>
 
           {/* Live graph widget preview */}
-          <div className="space-y-2.5">
+          <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
-                <ImageIcon className="w-3.5 h-3.5 ui-accent-text" />
-                Live graph widget preview
-              </span>
-              <div className="flex items-center gap-1.5">
-                <div className="inline-flex rounded-lg liquid-glass-inset p-0.5 text-[11px] font-semibold">
-                  {(['dark', 'light'] as const).map((t) => (
-                    <button
-                      key={t}
-                      type="button"
-                      onClick={() => setChartTheme(t)}
-                      className={`px-2 py-0.5 rounded-md capitalize cursor-pointer transition-colors ${
-                        chartTheme === t
-                          ? 'ui-btn-primary'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {t}
-                    </button>
-                  ))}
-                </div>
-                <div className="inline-flex rounded-lg liquid-glass-inset p-0.5 text-[11px] font-semibold">
-                  {([14, 30] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setChartDays(d)}
-                      className={`px-2 py-0.5 rounded-md cursor-pointer transition-colors ${
-                        chartDays === d
-                          ? 'ui-btn-primary'
-                          : 'text-slate-600 dark:text-slate-300'
-                      }`}
-                    >
-                      {d}d
-                    </button>
-                  ))}
-                </div>
+              <div className="min-w-0">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100">
+                  <ImageIcon className="w-3.5 h-3.5 ui-accent-text shrink-0" />
+                  Live preview · {customizer.size.replace('x', '×')}
+                </span>
+                <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  {activeThemeLabel} · {effectiveOpts.theme === 'dark' ? 'Dark' : 'Light'} ·{' '}
+                  {customizer.textScale.toUpperCase()} text · {customizer.days}d
+                </p>
               </div>
+              <button
+                type="button"
+                onClick={() => handlePreset('reset')}
+                className="min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold ui-btn-secondary sanctuary-press whitespace-nowrap cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3 shrink-0" />
+                Reset
+              </button>
             </div>
 
-            <div className="rounded-2xl overflow-hidden border border-slate-200/70 dark:border-white/10 bg-slate-900/5 dark:bg-slate-950/30">
+            <div
+              className={`rounded-2xl overflow-hidden transition-colors duration-200 ${previewBackdropClass}`}
+            >
               <img
                 src={previewSrc}
-                alt="Backlog trend graph widget preview"
-                className="w-full h-auto block"
+                alt="Customized backlog trend graph widget preview"
+                className="w-full h-auto block mx-auto"
               />
+            </div>
+
+            {/* Always-visible quick customization strip */}
+            <div className="rounded-2xl liquid-glass-inset p-3.5 space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {/* Size selector */}
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    Widget size
+                  </span>
+                  <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-900/5 dark:bg-white/5 p-0.5">
+                    {SIZE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        title={opt.hint}
+                        onClick={() => updateCustomizer({ size: opt.id })}
+                        className={`min-h-[34px] rounded-lg text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
+                          customizer.size === opt.id
+                            ? 'ui-btn-primary'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Text scale selector */}
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    Text size
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900/5 dark:bg-white/5 p-0.5">
+                    {SCALE_OPTIONS.map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateCustomizer({ textScale: opt.id })}
+                        className={`min-h-[34px] rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                          customizer.textScale === opt.id
+                            ? 'ui-btn-primary'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Window selector */}
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    History window
+                  </span>
+                  <div className="grid grid-cols-3 gap-1 rounded-xl bg-slate-900/5 dark:bg-white/5 p-0.5">
+                    {DAY_OPTIONS.map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => updateCustomizer({ days: d })}
+                        className={`min-h-[34px] rounded-lg text-[11px] font-bold tabular-nums transition-colors cursor-pointer ${
+                          customizer.days === d
+                            ? 'ui-btn-primary'
+                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/10'
+                        }`}
+                      >
+                        {d}d
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* 1-tap presets */}
+              <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-900/8 dark:border-white/8">
+                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">
+                  Presets
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handlePreset('large-4x3')}
+                  className="min-h-[32px] px-2.5 py-1 text-[11px] font-semibold ui-btn-secondary sanctuary-press rounded-lg cursor-pointer"
+                >
+                  Large 4×3
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePreset('minimal')}
+                  className="min-h-[32px] px-2.5 py-1 text-[11px] font-semibold ui-btn-secondary sanctuary-press rounded-lg cursor-pointer"
+                >
+                  Minimal Clear
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePreset('compact')}
+                  className="min-h-[32px] px-2.5 py-1 text-[11px] font-semibold ui-btn-secondary sanctuary-press rounded-lg cursor-pointer"
+                >
+                  Compact 2×2
+                </button>
+              </div>
+
+              {/* Expandable full customizer */}
+              <div className="pt-2 border-t border-slate-900/8 dark:border-white/8">
+                <button
+                  type="button"
+                  onClick={() => setCustomizerOpen((open) => !open)}
+                  aria-expanded={customizerOpen}
+                  className="w-full min-h-[38px] flex items-center justify-between gap-2 px-2 py-1 rounded-xl text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-900/5 dark:hover:bg-white/5 transition-colors cursor-pointer"
+                >
+                  <span className="inline-flex items-center gap-2">
+                    <SlidersHorizontal className="w-3.5 h-3.5 ui-accent-text" />
+                    Customize appearance & layout
+                  </span>
+                  {customizerOpen ? (
+                    <ChevronUp className="w-4 h-4 text-slate-500" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 text-slate-500" />
+                  )}
+                </button>
+
+                {customizerOpen && (
+                  <div className="mt-3 pt-3 border-t border-slate-900/8 dark:border-white/8 space-y-4">
+                    {/* Theme override */}
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-700 dark:text-slate-200">
+                          <Palette className="w-3.5 h-3.5 ui-accent-text" />
+                          Theme & palette
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateCustomizer({ matchAppTheme: !customizer.matchAppTheme })
+                          }
+                          className={`min-h-[32px] inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold rounded-lg transition-colors cursor-pointer ${
+                            customizer.matchAppTheme ? 'ui-btn-tonal' : 'ui-btn-secondary'
+                          }`}
+                        >
+                          {customizer.matchAppTheme ? 'Matching app' : 'Custom theme'}
+                        </button>
+                      </div>
+
+                      {!customizer.matchAppTheme && (
+                        <div className="space-y-2.5">
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {(['dark', 'light'] as const).map((t) => (
+                              <button
+                                key={t}
+                                type="button"
+                                onClick={() => updateCustomizer({ customTheme: t })}
+                                className={`min-h-[36px] rounded-xl text-xs font-semibold capitalize transition-colors cursor-pointer ${
+                                  customizer.customTheme === t ? 'ui-btn-primary' : 'ui-btn-secondary'
+                                }`}
+                              >
+                                {t} mode
+                              </button>
+                            ))}
+                          </div>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                            {UI_THEME_DEFINITIONS.map((def) => (
+                              <button
+                                key={def.id}
+                                type="button"
+                                onClick={() => updateCustomizer({ customStyle: def.id as WidgetChartStyle })}
+                                className={`min-h-[36px] px-2.5 py-1.5 rounded-xl text-[11px] font-semibold text-left truncate transition-colors cursor-pointer ${
+                                  customizer.customStyle === def.id ? 'ui-btn-primary' : 'ui-btn-secondary'
+                                }`}
+                              >
+                                {def.name}
+                              </button>
+                            ))}
+                          </div>
+                          {customizer.customStyle === 'material-you' && (
+                            <div className="space-y-1.5">
+                              <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                                Material You color seed
+                              </span>
+                              <div className="grid grid-cols-5 gap-1.5">
+                                {MATERIAL_YOU_PALETTES.map((pal) => {
+                                  const selected = customizer.customSeed === pal.id;
+                                  return (
+                                    <button
+                                      key={pal.id}
+                                      type="button"
+                                      title={pal.name}
+                                      onClick={() => updateCustomizer({ customSeed: pal.id as WidgetChartSeed })}
+                                      className={`min-h-[36px] rounded-xl flex items-center justify-center border transition-all cursor-pointer ${
+                                        selected
+                                          ? 'border-slate-900 dark:border-white ring-2 ring-offset-1 ring-slate-900/20 dark:ring-white/30'
+                                          : 'border-transparent hover:border-slate-400/50'
+                                      }`}
+                                      style={{ backgroundColor: pal.swatches[0] }}
+                                    >
+                                      {selected && <Check className="w-3.5 h-3.5 text-white drop-shadow" />}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Custom title */}
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="widget-custom-title"
+                        className="flex items-center justify-between text-xs font-bold text-slate-700 dark:text-slate-200"
+                      >
+                        <span>Custom title</span>
+                        <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400 tabular-nums">
+                          {customizer.title.length}/32
+                        </span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          id="widget-custom-title"
+                          type="text"
+                          maxLength={32}
+                          value={customizer.title}
+                          onChange={(e) => updateCustomizer({ title: e.target.value.slice(0, 32) })}
+                          placeholder="Backlog"
+                          className="flex-1 min-w-0 min-h-[38px] rounded-xl liquid-glass-inset px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
+                        />
+                        {customizer.title && (
+                          <button
+                            type="button"
+                            onClick={() => updateCustomizer({ title: '' })}
+                            className="min-h-[38px] px-3 text-[11px] font-semibold ui-btn-secondary rounded-xl cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Sliders: Background opacity, Corner radius, Line thickness */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          <span>Background</span>
+                          <span className="font-mono tabular-nums">{customizer.bgOpacity}%</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={100}
+                          step={5}
+                          value={customizer.bgOpacity}
+                          onChange={(e) =>
+                            updateCustomizer({ bgOpacity: Number.parseInt(e.target.value, 10) })
+                          }
+                          aria-label="Background opacity"
+                          className="w-full accent-indigo-600 cursor-pointer"
+                        />
+                        <div className="flex items-center justify-between gap-1">
+                          {[0, 50, 85, 100].map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              onClick={() => updateCustomizer({ bgOpacity: v })}
+                              className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md text-slate-500 dark:text-slate-400 hover:bg-slate-900/10 dark:hover:bg-white/10 cursor-pointer tabular-nums"
+                            >
+                              {v}%
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          <span>Corner radius</span>
+                          <span className="font-mono tabular-nums">{customizer.radius}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={44}
+                          step={2}
+                          value={customizer.radius}
+                          onChange={(e) =>
+                            updateCustomizer({ radius: Number.parseInt(e.target.value, 10) })
+                          }
+                          aria-label="Corner radius"
+                          className="w-full accent-indigo-600 cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                          <span>Line thickness</span>
+                          <span className="font-mono tabular-nums">{customizer.strokeWidth}px</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={2}
+                          max={6}
+                          step={1}
+                          value={customizer.strokeWidth}
+                          onChange={(e) =>
+                            updateCustomizer({ strokeWidth: Number.parseInt(e.target.value, 10) })
+                          }
+                          aria-label="Line thickness"
+                          className="w-full accent-indigo-600 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Line / Accent color */}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                          Line & accent color
+                        </span>
+                        <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                          {customizer.accentHex ? `#${customizer.accentHex.toUpperCase()}` : 'Auto (trend)'}
+                        </span>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => updateCustomizer({ accentHex: '' })}
+                          className={`min-h-[34px] px-3 text-[11px] font-semibold rounded-xl transition-colors cursor-pointer ${
+                            !customizer.accentHex ? 'ui-btn-primary' : 'ui-btn-secondary'
+                          }`}
+                        >
+                          Auto
+                        </button>
+                        {ACCENT_SWATCHES.map((sw) => {
+                          const selected = customizer.accentHex.toLowerCase() === sw.hex;
+                          return (
+                            <button
+                              key={sw.hex}
+                              type="button"
+                              title={sw.label}
+                              onClick={() => updateCustomizer({ accentHex: sw.hex })}
+                              className={`w-8 h-8 rounded-full flex items-center justify-center border transition-all cursor-pointer ${
+                                selected
+                                  ? 'border-slate-900 dark:border-white ring-2 ring-offset-1 ring-slate-900/20 dark:ring-white/30'
+                                  : 'border-white/40 dark:border-black/30'
+                              }`}
+                              style={{ backgroundColor: `#${sw.hex}` }}
+                            >
+                              {selected && <Check className="w-3.5 h-3.5 text-white drop-shadow" />}
+                            </button>
+                          );
+                        })}
+                        <label
+                          className="min-h-[34px] inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl ui-btn-secondary text-[11px] font-semibold cursor-pointer"
+                          title="Pick any hex color"
+                        >
+                          <input
+                            type="color"
+                            value={customizer.accentHex ? `#${customizer.accentHex}` : '#6366f1'}
+                            onChange={(e) =>
+                              updateCustomizer({
+                                accentHex: e.target.value.replace(/^#/, '').toLowerCase(),
+                              })
+                            }
+                            aria-label="Pick custom accent color"
+                            className="w-5 h-5 rounded border-0 bg-transparent p-0 cursor-pointer"
+                          />
+                          Custom
+                        </label>
+                      </div>
+                    </div>
+
+                    {/* Visibility toggles */}
+                    <div className="space-y-2">
+                      <span className="block text-xs font-bold text-slate-700 dark:text-slate-200">
+                        Visible elements
+                      </span>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                        {VISIBILITY_TOGGLES.map((item) => {
+                          const checked = customizer[item.key];
+                          return (
+                            <label
+                              key={item.key}
+                              className={`min-h-[38px] flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-medium cursor-pointer transition-colors select-none ${
+                                checked
+                                  ? 'border-indigo-500/35 bg-indigo-500/10 text-slate-900 dark:text-white'
+                                  : 'border-slate-900/10 dark:border-white/10 text-slate-500 dark:text-slate-400'
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  updateCustomizer({ [item.key]: e.target.checked } as Partial<StoredCustomizerState>)
+                                }
+                                className="w-3.5 h-3.5 accent-indigo-600 rounded cursor-pointer"
+                              />
+                              <span className="truncate">{item.label}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
             {/* Graph image URL */}
@@ -374,7 +1021,7 @@ export function BacklogWidgetFeedCard({
                 <button
                   type="button"
                   onClick={() => void handleCopy(chartPngUrl, 'chart')}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 ui-btn-primary px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                  className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-primary sanctuary-press px-3.5 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                 >
                   {copiedKey === 'chart' ? (
                     <>
@@ -390,30 +1037,33 @@ export function BacklogWidgetFeedCard({
                 </button>
               </div>
               {isPreviewHost ? (
-                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200 leading-relaxed">
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200 leading-relaxed">
                   You are on a private preview link (<span className="font-mono">ais-dev / ais-pre</span>). External apps like KWGT cannot open preview links — copy the Graph URL from your live published site.
                 </div>
               ) : endpointStatus === 'missing' ? (
-                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200 leading-relaxed">
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200 leading-relaxed">
                   The preview above is live from your synced data, but the external KWGT endpoint (<span className="font-mono">/api/widget/...</span>) is not deployed on this host yet (HTTP 404). Push and redeploy the latest code to Vercel so KWGT can load the PNG.
                 </div>
               ) : endpointStatus === 'error' ? (
-                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200 leading-relaxed">
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200 leading-relaxed">
                   The preview above is live, but the external KWGT PNG endpoint returned{' '}
-                  <span className="font-mono font-bold">{endpointCode ? `HTTP ${endpointCode}` : 'a server error'}</span>. Redeploy the latest update to Vercel and refresh.
+                  <span className="font-mono font-bold">
+                    {endpointCode ? `HTTP ${endpointCode}` : 'a server error'}
+                  </span>
+                  . Redeploy the latest update to Vercel and refresh.
                 </div>
               ) : null}
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-                For KWGT on Android: add <span className="font-semibold">Image</span> → tap Bitmap → enable formula → paste this URL. Updates automatically whenever you log backlog (tap Sync now after editing older entries).
+                For KWGT on Android: place a <span className="font-semibold">{customizer.size.replace('x', '×')}</span> KWGT widget → add <span className="font-semibold">Image</span> → tap Bitmap → enable formula → paste this Graph URL and save. Copy the URL again whenever you change your customization.
               </p>
             </div>
           </div>
 
           {/* Private feed URL */}
-          <div className="space-y-1.5">
+          <div className="space-y-1.5 pt-2 border-t border-slate-900/10 dark:border-white/10">
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
-                Private feed URL
+                Private JSON feed URL
               </span>
               <button
                 type="button"
@@ -440,7 +1090,7 @@ export function BacklogWidgetFeedCard({
               <button
                 type="button"
                 onClick={() => void handleCopy(feedUrl, 'url')}
-                className="min-h-[36px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary sanctuary-press px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {copiedKey === 'url' ? (
                   <>
@@ -464,14 +1114,12 @@ export function BacklogWidgetFeedCard({
             </span>
             <div className="flex items-center gap-2">
               <code className="flex-1 min-w-0 rounded-lg liquid-glass-inset px-3 py-2 text-[11px] font-mono text-slate-800 dark:text-slate-100 truncate select-all">
-                {showUrl
-                  ? kwgtTotalFormula
-                  : `$wg("${maskedUrl}", json, .total)$`}
+                {showUrl ? kwgtTotalFormula : `$wg("${maskedUrl}", json, .total)$`}
               </code>
               <button
                 type="button"
                 onClick={() => void handleCopy(kwgtTotalFormula, 'formula')}
-                className="min-h-[36px] inline-flex items-center gap-1.5 ui-btn-tonal px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
+                className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-tonal sanctuary-press px-3 py-1.5 text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
               >
                 {copiedKey === 'formula' ? (
                   <>
@@ -506,29 +1154,25 @@ export function BacklogWidgetFeedCard({
                 type="button"
                 disabled={busy !== null || isStoragePaused}
                 onClick={() => void handleSyncNow()}
-                className="min-h-[36px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary sanctuary-press px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
               >
-                <RefreshCw
-                  className={`w-3.5 h-3.5 ${busy === 'sync' ? 'animate-spin' : ''}`}
-                />
+                <RefreshCw className={`w-3.5 h-3.5 ${busy === 'sync' ? 'animate-spin' : ''}`} />
                 Sync now
               </button>
               <button
                 type="button"
                 disabled={busy !== null || isStoragePaused}
                 onClick={() => void handleRotate()}
-                className="min-h-[36px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary sanctuary-press px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
               >
-                <RotateCw
-                  className={`w-3.5 h-3.5 ${busy === 'rotate' ? 'animate-spin' : ''}`}
-                />
+                <RotateCw className={`w-3.5 h-3.5 ${busy === 'rotate' ? 'animate-spin' : ''}`} />
                 Rotate link
               </button>
               <button
                 type="button"
                 disabled={busy !== null}
                 onClick={() => setConfirmDisable(true)}
-                className="min-h-[36px] inline-flex items-center gap-1.5 ui-btn-danger px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-danger sanctuary-press px-3 py-1.5 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
               >
                 <Trash2 className="w-3.5 h-3.5" />
                 Disable

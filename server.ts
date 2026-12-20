@@ -210,7 +210,7 @@ async function startServer() {
     }
 
     const opts = parseChartQueryParams(req.query as Record<string, unknown>);
-    const cacheKey = `${token}:${opts.theme}:${opts.days}:${result.payload.updatedAt}`;
+    const cacheKey = `${token}:${JSON.stringify(opts)}:${result.payload.updatedAt}`;
     const cachedPng = widgetPngCache.get(cacheKey);
     if (cachedPng && cachedPng.expiresAt > Date.now()) {
       res.setHeader('Content-Type', 'image/png');

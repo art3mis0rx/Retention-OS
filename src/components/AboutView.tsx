@@ -16,6 +16,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { ExamTarget, StreamId } from '../types';
+import { BUILD_INFO } from '../utils/buildInfo';
 import {
   ALL_STREAMS,
   formatExamLabel,
@@ -103,24 +104,30 @@ export function AboutView({
 }: AboutViewProps) {
   const activeStream = getStreamConfig(stream);
   const brandPrefix = getBrandPrefix(stream, examTarget);
+  const envLabel =
+    BUILD_INFO.environment === 'production'
+      ? 'Production'
+      : BUILD_INFO.environment === 'preview'
+        ? 'Preview'
+        : 'Local';
 
   return (
     <div className="space-y-6">
       {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 sanctuary-reveal">
         <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">
+          <h1 className="font-display text-3xl sm:text-4xl font-semibold text-slate-900 dark:text-white leading-tight text-balance">
             About {brandPrefix} Recall OS
           </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-300 max-w-2xl">
-            A focused active-recall workspace designed to turn daily class notes, mock test mistakes, and syllabus backlogs into durable exam-day memory.
+          <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
+            A calm active-recall sanctuary designed to turn daily class notes, mock test mistakes, and syllabus backlogs into durable exam-day memory.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={onOpenPlaybook}
-            className="min-h-[40px] inline-flex items-center gap-2 ui-btn-secondary px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-2 ui-btn-secondary sanctuary-press px-4 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer"
           >
             <BookOpen className="w-3.5 h-3.5" />
             Study Playbook
@@ -128,7 +135,7 @@ export function AboutView({
           <button
             type="button"
             onClick={onOpenSettings}
-            className="min-h-[40px] inline-flex items-center gap-2 ui-btn-primary px-4 py-2 text-xs font-bold whitespace-nowrap cursor-pointer"
+            className="min-h-[40px] inline-flex items-center gap-2 ui-btn-primary sanctuary-press px-4 py-2 text-xs font-bold whitespace-nowrap cursor-pointer"
           >
             <Settings className="w-3.5 h-3.5" />
             Open Settings
@@ -136,44 +143,101 @@ export function AboutView({
         </div>
       </div>
 
-      {/* Active Track Summary */}
-      <section className="liquid-glass p-6">
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div className="rounded-lg liquid-glass-inset p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
-              <GraduationCap className="w-4 h-4 ui-accent-text shrink-0" />
-              Your active stream
-            </div>
-            <p className="mt-1.5 text-base font-extrabold text-slate-900 dark:text-white">
-              {activeStream.label}
+      {/* Release & Build Craft Milestone Section (Automatic Deployment Versioning) */}
+      <section className="liquid-glass sanctuary-card sanctuary-reveal sanctuary-reveal-1 p-6 space-y-5">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 pb-4 border-b border-slate-900/10 dark:border-white/10">
+          <div>
+            <p className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+              Release &amp; build craft
+            </p>
+            <h2 className="mt-1 font-display text-2xl sm:text-3xl font-semibold text-slate-900 dark:text-white tabular-nums">
+              Version {BUILD_INFO.version}
+            </h2>
+          </div>
+          <p className="text-xs text-slate-600 dark:text-slate-300 font-mono tabular-nums">
+            Updated {BUILD_INFO.fullDate} · {envLabel}
+          </p>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-5 text-sm">
+          <div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Shipped iterations
+            </p>
+            <p className="mt-1 font-display text-2xl font-semibold text-slate-900 dark:text-white tabular-nums">
+              {BUILD_INFO.buildNumber !== null ? BUILD_INFO.buildNumber : BUILD_INFO.baseVersion}
             </p>
             <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              {BUILD_INFO.buildNumber !== null
+                ? 'Automatically counted on every deployment.'
+                : 'Stamped automatically on each build.'}
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Build signature
+            </p>
+            <p className="mt-1 font-mono text-lg font-semibold ui-accent-text tabular-nums">
+              {BUILD_INFO.commitSha || BUILD_INFO.buildCode}
+            </p>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              Identifies this exact live release.
+            </p>
+          </div>
+
+          <div>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Craft principle
+            </p>
+            <p className="mt-1 font-display text-xl font-semibold text-slate-900 dark:text-white">
+              Quiet momentum
+            </p>
+            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+              Every update stays light, calm, and distraction-free.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Active Track Summary */}
+      <section className="liquid-glass sanctuary-card sanctuary-reveal sanctuary-reveal-2 p-6">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 md:divide-x divide-slate-900/10 dark:divide-white/10">
+          <div className="md:pr-4">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
+              <GraduationCap className="w-4 h-4 ui-accent-text shrink-0" />
+              Active stream
+            </div>
+            <p className="mt-2 font-display text-xl font-semibold text-slate-900 dark:text-white">
+              {activeStream.label}
+            </p>
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               {activeStream.description}
             </p>
           </div>
 
-          <div className="rounded-lg liquid-glass-inset p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+          <div className="md:px-6">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
               <Sparkles className="w-4 h-4 ui-accent-text shrink-0" />
-              Assigned target exam
+              Target exam
             </div>
-            <p className="mt-1.5 text-base font-extrabold text-slate-900 dark:text-white">
+            <p className="mt-2 font-display text-xl font-semibold text-slate-900 dark:text-white">
               {formatExamLabel(examTarget)}
             </p>
-            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Subjects, drills, and reference guides automatically adapt to this track.
             </p>
           </div>
 
-          <div className="rounded-lg liquid-glass-inset p-4">
-            <div className="flex items-center gap-2 text-xs font-bold text-slate-600 dark:text-slate-300">
+          <div className="md:pl-6">
+            <div className="flex items-center gap-2 text-xs font-semibold text-slate-600 dark:text-slate-300">
               <RefreshCw className="w-4 h-4 ui-accent-text shrink-0" />
               Core retention loop
             </div>
-            <p className="mt-1.5 text-base font-extrabold text-slate-900 dark:text-white tabular-nums">
+            <p className="mt-2 font-display text-xl font-semibold text-slate-900 dark:text-white tabular-nums">
               1 – 3 – 7 – 21 Days
             </p>
-            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
               Spaced active recall timed just before memory decay peaks.
             </p>
           </div>
@@ -181,24 +245,25 @@ export function AboutView({
       </section>
 
       {/* How the 1-3-7-21 Engine Works */}
-      <section className="liquid-glass p-6 space-y-4">
+      <section className="liquid-glass sanctuary-card sanctuary-reveal sanctuary-reveal-3 p-6 space-y-5">
         <div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
             How the 1-3-7-21 recall cycle works
           </h2>
-          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
             Instead of passive re-reading, every concept moves through four deliberate retrieval checkpoints.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
           {RECALL_STAGES.map((stage, idx) => (
-            <div key={stage.step} className="rounded-lg liquid-glass-inset p-4 space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-extrabold uppercase tracking-wider ui-accent-text tabular-nums">
-                  {stage.step}
-                </span>
-                <span className="text-[11px] font-semibold text-slate-500 dark:text-slate-400 tabular-nums">
+            <div
+              key={stage.step}
+              className="pt-3 border-t border-slate-900/12 dark:border-white/12 space-y-1.5"
+            >
+              <div className="flex items-center justify-between gap-2 text-xs tabular-nums">
+                <span className="font-bold ui-accent-text">{stage.step}</span>
+                <span className="text-slate-500 dark:text-slate-400">
                   Stage {idx + 1}/4
                 </span>
               </div>
@@ -214,21 +279,24 @@ export function AboutView({
       </section>
 
       {/* Core Modules */}
-      <section className="liquid-glass p-6 space-y-4">
+      <section className="liquid-glass sanctuary-card sanctuary-reveal sanctuary-reveal-4 p-6 space-y-5">
         <div>
-          <h2 className="text-base font-bold text-slate-900 dark:text-white">
+          <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
             Built for daily exam preparation
           </h2>
-          <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+          <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
             Every workspace tool is connected so captured concepts, mistakes, and drills stay in one calm rhythm.
           </p>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5">
           {CORE_MODULES.map((mod) => {
             const Icon = mod.icon;
             return (
-              <div key={mod.title} className="rounded-lg liquid-glass-inset p-4 space-y-1.5">
+              <div
+                key={mod.title}
+                className="pt-3.5 border-t border-slate-900/10 dark:border-white/10 space-y-1.5"
+              >
                 <div className="flex items-center gap-2 text-slate-900 dark:text-white">
                   <Icon className="w-4 h-4 ui-accent-text shrink-0" />
                   <h3 className="text-sm font-bold">{mod.title}</h3>
@@ -243,34 +311,27 @@ export function AboutView({
       </section>
 
       {/* Supported Streams & Privacy Row */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start sanctuary-reveal sanctuary-reveal-5">
         {/* Supported Streams */}
-        <section className="lg:col-span-7 liquid-glass p-6 space-y-4">
+        <section className="lg:col-span-7 liquid-glass sanctuary-card p-6 space-y-4">
           <div>
-            <h2 className="text-base font-bold text-slate-900 dark:text-white">
+            <h2 className="font-display text-xl font-semibold text-slate-900 dark:text-white">
               Supported streams &amp; exam tracks
             </h2>
-            <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300">
+            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
               Each student selects their stream on initial sign-in; subjects, boards, and competitive tracks tailor automatically.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="divide-y divide-slate-900/10 dark:divide-white/10">
             {ALL_STREAMS.map((id) => {
               const cfg = getStreamConfig(id);
               const exams = getExamsForStream(id);
               const isCurrent = id === stream;
               return (
-                <div
-                  key={id}
-                  className={`rounded-lg liquid-glass-inset p-3.5 space-y-1.5 border ${
-                    isCurrent
-                      ? 'border-slate-900/25 dark:border-white/30'
-                      : 'border-transparent'
-                  }`}
-                >
+                <div key={id} className="py-3 first:pt-1 last:pb-0 space-y-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-extrabold text-slate-900 dark:text-white">
+                    <span className="text-xs font-bold text-slate-900 dark:text-white">
                       {cfg.label}
                     </span>
                     {isCurrent && (
@@ -289,13 +350,13 @@ export function AboutView({
         </section>
 
         {/* Privacy, Storage & Support */}
-        <section className="lg:col-span-5 liquid-glass p-6 space-y-4">
+        <section className="lg:col-span-5 liquid-glass sanctuary-card p-6 space-y-4">
           <div className="flex items-center gap-2 text-slate-900 dark:text-white">
             <ShieldCheck className="w-4 h-4 ui-accent-text shrink-0" />
-            <h2 className="text-base font-bold">Privacy &amp; architecture</h2>
+            <h2 className="font-display text-xl font-semibold">Privacy &amp; craft</h2>
           </div>
 
-          <ul className="space-y-3 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+          <ul className="space-y-3.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
             <li className="flex items-start gap-2.5">
               <Database className="w-4 h-4 ui-accent-text shrink-0 mt-0.5" />
               <span>
@@ -313,17 +374,17 @@ export function AboutView({
             <li className="flex items-start gap-2.5">
               <Code2 className="w-4 h-4 ui-accent-text shrink-0 mt-0.5" />
               <span>
-                <strong className="text-slate-900 dark:text-white">Need a stream update or spotted a bug?</strong>{' '}
-                Reach the developer directly from the Developer tab for track changes, bug reports, or feature requests.
+                <strong className="text-slate-900 dark:text-white">Need a stream update or spotted an issue?</strong>{' '}
+                Reach the developer directly from the Developer tab for track changes, fixes, or feature ideas.
               </span>
             </li>
           </ul>
 
-          <div className="pt-2 border-t border-slate-900/10 dark:border-white/10 flex flex-wrap items-center gap-2">
+          <div className="pt-3 border-t border-slate-900/10 dark:border-white/10 flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={onOpenDeveloper}
-              className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary px-3.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer"
+              className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary sanctuary-press px-3.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer"
             >
               <Code2 className="w-3.5 h-3.5" />
               Contact Developer
@@ -331,7 +392,7 @@ export function AboutView({
             <button
               type="button"
               onClick={onOpenSettings}
-              className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary px-3.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer"
+              className="min-h-[38px] inline-flex items-center gap-1.5 ui-btn-secondary sanctuary-press px-3.5 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer"
             >
               Open Settings
             </button>

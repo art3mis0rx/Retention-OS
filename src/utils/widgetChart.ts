@@ -4,25 +4,25 @@ export const WIDGET_HISTORY_ENTRY_REGEX = /^(\d{4}-\d{2}-\d{2}):(\d{1,4})$/;
 export const SUBJECT_COLORS: Record<string, string> = {
   Physics: '#6366f1',
   'Physical Chem': '#8b5cf6',
-  'Organic Chem': '#f59e0b',
-  'Inorganic Chem': '#14b8a6',
+  'Organic Chem': '#d97706',
+  'Inorganic Chem': '#0d9488',
   Chemistry: '#8b5cf6',
-  Maths: '#ec4899',
-  Biology: '#10b981',
+  Maths: '#db2777',
+  Biology: '#059669',
   Accountancy: '#4f46e5',
-  Economics: '#0ea5e9',
-  'Business Studies': '#f59e0b',
-  'Commercial Law': '#a855f7',
-  'Applied Maths': '#ec4899',
-  History: '#d97706',
+  Economics: '#0284c7',
+  'Business Studies': '#d97706',
+  'Commercial Law': '#9333ea',
+  'Applied Maths': '#db2777',
+  History: '#b45309',
   'Political Science': '#6366f1',
-  Geography: '#10b981',
-  English: '#06b6d4',
+  Geography: '#059669',
+  English: '#0891b2',
   'Quantitative Aptitude': '#6366f1',
   'Logical Reasoning': '#8b5cf6',
-  'Verbal & English': '#0ea5e9',
-  'General Awareness': '#f59e0b',
-  'Core Domain': '#10b981',
+  'Verbal & English': '#0284c7',
+  'General Awareness': '#d97706',
+  'Core Domain': '#059669',
 };
 
 export const SUBJECT_SHORT: Record<string, string> = {
@@ -67,7 +67,261 @@ export interface WidgetFeedPayload {
 }
 
 export type WidgetChartTheme = 'dark' | 'light';
-export type WidgetChartDays = 14 | 30;
+export type WidgetChartDays = 7 | 14 | 30;
+export type WidgetChartSize = '4x3' | '4x2' | '4x4' | '2x2';
+export type WidgetTextScale = 'normal' | 'large' | 'xl';
+export type WidgetChartStyle =
+  | 'material-you'
+  | 'liquid-glass'
+  | 'paper-editorial'
+  | 'nordic-slate'
+  | 'obsidian-focus';
+
+export type WidgetChartSeed =
+  | 'terracotta'
+  | 'indigo'
+  | 'sage'
+  | 'ocean'
+  | 'plum'
+  | 'amber'
+  | 'crimson'
+  | 'cobalt'
+  | 'forest'
+  | 'monochrome';
+
+export interface WidgetChartOptions {
+  theme: WidgetChartTheme;
+  days: WidgetChartDays;
+  style: WidgetChartStyle;
+  seed: WidgetChartSeed;
+  size: WidgetChartSize;
+  textScale: WidgetTextScale;
+  bgOpacity: number; // 0 to 100
+  radius: number; // 0 to 44
+  strokeWidth: number; // 2 to 6
+  accentHex?: string; // optional custom hex override without '#'
+  title?: string; // optional custom title
+  showHeader: boolean;
+  showDelta: boolean;
+  showGrid: boolean;
+  showDots: boolean;
+  showSubjects: boolean;
+  showBorder: boolean;
+}
+
+export const DEFAULT_WIDGET_OPTIONS: WidgetChartOptions = {
+  theme: 'dark',
+  days: 30,
+  style: 'material-you',
+  seed: 'terracotta',
+  size: '4x3',
+  textScale: 'large',
+  bgOpacity: 100,
+  radius: 26,
+  strokeWidth: 4,
+  accentHex: '',
+  title: '',
+  showHeader: true,
+  showDelta: true,
+  showGrid: true,
+  showDots: true,
+  showSubjects: true,
+  showBorder: true,
+};
+
+const VALID_STYLES: WidgetChartStyle[] = [
+  'material-you',
+  'liquid-glass',
+  'paper-editorial',
+  'nordic-slate',
+  'obsidian-focus',
+];
+
+const VALID_SEEDS: WidgetChartSeed[] = [
+  'terracotta',
+  'indigo',
+  'sage',
+  'ocean',
+  'plum',
+  'amber',
+  'crimson',
+  'cobalt',
+  'forest',
+  'monochrome',
+];
+
+const VALID_SIZES: WidgetChartSize[] = ['4x3', '4x2', '4x4', '2x2'];
+const VALID_SCALES: WidgetTextScale[] = ['normal', 'large', 'xl'];
+
+const SIZE_DIMENSIONS: Record<WidgetChartSize, { W: number; H: number; OUT_W: number; OUT_H: number }> = {
+  '4x3': { W: 800, H: 600, OUT_W: 1200, OUT_H: 900 },
+  '4x2': { W: 840, H: 420, OUT_W: 1260, OUT_H: 630 },
+  '4x4': { W: 760, H: 760, OUT_W: 1140, OUT_H: 1140 },
+  '2x2': { W: 600, H: 600, OUT_W: 900, OUT_H: 900 },
+};
+
+const TEXT_SCALE_FACTOR: Record<WidgetTextScale, number> = {
+  normal: 1.0,
+  large: 1.18,
+  xl: 1.32,
+};
+
+interface ResolvedWidgetPalette {
+  cardBg: string;
+  cardBorder: string;
+  textPrimary: string;
+  textMuted: string;
+  textSubtle: string;
+  grid: string;
+  axisLine: string;
+  divider: string;
+  track: string;
+  accent: string;
+  trendDown: string;
+  trendUp: string;
+  trendFlat: string;
+}
+
+const M3_SEED_TOKENS: Record<
+  WidgetChartSeed,
+  {
+    light: { bg: string; border: string; text: string; muted: string; accent: string; track: string };
+    dark: { bg: string; border: string; text: string; muted: string; accent: string; track: string };
+  }
+> = {
+  terracotta: {
+    light: { bg: '#F7E9E2', border: '#D7C2B9', text: '#221916', muted: '#5A4A44', accent: '#9C4228', track: '#E5D2C9' },
+    dark: { bg: '#231A17', border: '#4A3A34', text: '#F4E5DF', muted: '#CBB6AE', accent: '#FFB59E', track: '#3B2E29' },
+  },
+  indigo: {
+    light: { bg: '#EEEAF6', border: '#C7C4D6', text: '#1B1B23', muted: '#4C4C57', accent: '#4653B8', track: '#DAD5E7' },
+    dark: { bg: '#1D1F2B', border: '#3E4054', text: '#EAE6F2', muted: '#BCBBD0', accent: '#BCC2FF', track: '#313447' },
+  },
+  sage: {
+    light: { bg: '#E8EFE3', border: '#C1C9BC', text: '#181D18', muted: '#454D43', accent: '#34693F', track: '#D3DDD0' },
+    dark: { bg: '#1C221C', border: '#3B433B', text: '#E4EAE0', muted: '#B6C0B2', accent: '#9BD4A1', track: '#2D362D' },
+  },
+  ocean: {
+    light: { bg: '#E4EFF1', border: '#BEC9CB', text: '#161D1E', muted: '#424C4E', accent: '#006874', track: '#CFE0E3' },
+    dark: { bg: '#182122', border: '#384446', text: '#E1E9EA', muted: '#B4C1C3', accent: '#82D3E0', track: '#2B3638' },
+  },
+  plum: {
+    light: { bg: '#F5E7EC', border: '#D4C2C8', text: '#21191C', muted: '#53454A', accent: '#8E4466', track: '#E3CFD6' },
+    dark: { bg: '#241B1F', border: '#4A3A41', text: '#F2E3E8', muted: '#CEBAC1', accent: '#FFB0D0', track: '#382C31' },
+  },
+  amber: {
+    light: { bg: '#F4EBD9', border: '#D4C5AA', text: '#211B13', muted: '#554A3B', accent: '#8A5A00', track: '#E3D5BC' },
+    dark: { bg: '#231D14', border: '#4C4130', text: '#F1E6D7', muted: '#CBBDAA', accent: '#F9BD57', track: '#372E20' },
+  },
+  crimson: {
+    light: { bg: '#F6E7E8', border: '#D8BFC2', text: '#23191A', muted: '#574648', accent: '#9E2A3B', track: '#E6CFD2' },
+    dark: { bg: '#251B1D', border: '#4E3C3F', text: '#F4E2E4', muted: '#D1BCBF', accent: '#FFB2BC', track: '#3A2C2F' },
+  },
+  cobalt: {
+    light: { bg: '#E8EFFA', border: '#BECAE0', text: '#181C23', muted: '#464D5A', accent: '#1557B0', track: '#D2DDF0' },
+    dark: { bg: '#1B222F', border: '#3A465C', text: '#E6ECF7', muted: '#B8C3D6', accent: '#A4C8FF', track: '#2D374A' },
+  },
+  forest: {
+    light: { bg: '#E4F0EA', border: '#BACCC3', text: '#161D1A', muted: '#424E48', accent: '#0E6B4E', track: '#CEE0D7' },
+    dark: { bg: '#18241F', border: '#354840', text: '#E2ECE7', muted: '#B3C4BC', accent: '#86DBBA', track: '#293A33' },
+  },
+  monochrome: {
+    light: { bg: '#ECEEF1', border: '#C4C8D0', text: '#181A1E', muted: '#4E525B', accent: '#3F434A', track: '#D7DAE0' },
+    dark: { bg: '#1D1F24', border: '#3E424B', text: '#EBEDF2', muted: '#B7BCC6', accent: '#D4D8E0', track: '#2F333B' },
+  },
+};
+
+function resolveWidgetPalette(
+  theme: WidgetChartTheme,
+  style: WidgetChartStyle,
+  seed: WidgetChartSeed,
+): ResolvedWidgetPalette {
+  const isDark = theme === 'dark';
+  const trendDown = isDark ? '#58D6A2' : '#0B7A54';
+  const trendUp = isDark ? '#F58A98' : '#BE354D';
+  const trendFlat = isDark ? '#F0BE68' : '#B4690E';
+
+  if (style === 'paper-editorial') {
+    return isDark
+      ? {
+          cardBg: '#221F1B', cardBorder: '#3B352E', textPrimary: '#F2ECE1', textMuted: '#C7BDAE',
+          textSubtle: '#A89E8E', grid: 'rgba(242,236,225,0.14)', axisLine: 'rgba(242,236,225,0.22)',
+          divider: 'rgba(242,236,225,0.12)', track: '#332E27', accent: '#93C5FD',
+          trendDown, trendUp, trendFlat,
+        }
+      : {
+          cardBg: '#FFFDF8', cardBorder: '#D9CFBC', textPrimary: '#1F1B16', textMuted: '#5C5346',
+          textSubtle: '#73695A', grid: 'rgba(31,27,22,0.12)', axisLine: 'rgba(31,27,22,0.20)',
+          divider: 'rgba(31,27,22,0.11)', track: '#EAE1D0', accent: '#1E3A5F',
+          trendDown, trendUp, trendFlat,
+        };
+  }
+
+  if (style === 'nordic-slate') {
+    return isDark
+      ? {
+          cardBg: '#172334', cardBorder: '#2E4059', textPrimary: '#E7F0F9', textMuted: '#A8BDD4',
+          textSubtle: '#8DA4BF', grid: 'rgba(231,240,249,0.14)', axisLine: 'rgba(231,240,249,0.22)',
+          divider: 'rgba(231,240,249,0.12)', track: '#25354C', accent: '#7CC4FA',
+          trendDown, trendUp, trendFlat,
+        }
+      : {
+          cardBg: '#FFFFFF', cardBorder: '#CFDCE8', textPrimary: '#14202C', textMuted: '#4C6074',
+          textSubtle: '#61758A', grid: 'rgba(20,32,44,0.12)', axisLine: 'rgba(20,32,44,0.20)',
+          divider: 'rgba(20,32,44,0.11)', track: '#E1E9F2', accent: '#1D5B8F',
+          trendDown, trendUp, trendFlat,
+        };
+  }
+
+  if (style === 'obsidian-focus') {
+    return isDark
+      ? {
+          cardBg: '#13161C', cardBorder: '#2A303C', textPrimary: '#F3F4F6', textMuted: '#A3AAB6',
+          textSubtle: '#88909E', grid: 'rgba(243,244,246,0.13)', axisLine: 'rgba(243,244,246,0.21)',
+          divider: 'rgba(243,244,246,0.11)', track: '#242934', accent: '#34D399',
+          trendDown, trendUp, trendFlat,
+        }
+      : {
+          cardBg: '#FFFFFF', cardBorder: '#D4D9E0', textPrimary: '#111317', textMuted: '#4E5561',
+          textSubtle: '#636A76', grid: 'rgba(17,19,23,0.11)', axisLine: 'rgba(17,19,23,0.19)',
+          divider: 'rgba(17,19,23,0.10)', track: '#E5E8ED', accent: '#057A55',
+          trendDown, trendUp, trendFlat,
+        };
+  }
+
+  if (style === 'liquid-glass') {
+    return isDark
+      ? {
+          cardBg: '#11182B', cardBorder: 'rgba(226,232,240,0.22)', textPrimary: '#F1F5F9', textMuted: '#B6C3D5',
+          textSubtle: '#91A2B9', grid: 'rgba(226,232,240,0.14)', axisLine: 'rgba(226,232,240,0.22)',
+          divider: 'rgba(226,232,240,0.13)', track: 'rgba(226,232,240,0.16)', accent: '#818CF8',
+          trendDown, trendUp, trendFlat,
+        }
+      : {
+          cardBg: '#F4F7FF', cardBorder: 'rgba(79,70,229,0.22)', textPrimary: '#0F172A', textMuted: '#475569',
+          textSubtle: '#5D6C80', grid: 'rgba(15,23,42,0.12)', axisLine: 'rgba(15,23,42,0.20)',
+          divider: 'rgba(15,23,42,0.11)', track: '#DDE5F5', accent: '#4F46E5',
+          trendDown, trendUp, trendFlat,
+        };
+  }
+
+  const m3 = (M3_SEED_TOKENS[seed] ?? M3_SEED_TOKENS.terracotta)[isDark ? 'dark' : 'light'];
+  return {
+    cardBg: m3.bg,
+    cardBorder: m3.border,
+    textPrimary: m3.text,
+    textMuted: m3.muted,
+    textSubtle: isDark ? 'rgba(244,238,232,0.68)' : 'rgba(34,25,22,0.64)',
+    grid: isDark ? 'rgba(255,248,242,0.14)' : 'rgba(34,25,22,0.12)',
+    axisLine: isDark ? 'rgba(255,248,242,0.22)' : 'rgba(34,25,22,0.20)',
+    divider: isDark ? 'rgba(255,248,242,0.13)' : 'rgba(34,25,22,0.12)',
+    track: m3.track,
+    accent: m3.accent,
+    trendDown,
+    trendUp,
+    trendFlat,
+  };
+}
 
 export function escapeXml(raw: string): string {
   return String(raw)
@@ -100,15 +354,101 @@ export function computeNiceMax(rawMax: number): number {
   return Math.ceil(rawMax / 25) * 25;
 }
 
-export function parseChartQueryParams(query: Record<string, unknown>): {
-  theme: WidgetChartTheme;
-  days: WidgetChartDays;
-} {
-  const rawTheme = Array.isArray(query.theme) ? query.theme[0] : query.theme;
-  const rawDays = Array.isArray(query.days) ? query.days[0] : query.days;
-  const theme: WidgetChartTheme = rawTheme === 'light' ? 'light' : 'dark';
-  const days: WidgetChartDays = String(rawDays) === '14' ? 14 : 30;
-  return { theme, days };
+function clampInt(raw: string, fallback: number, min: number, max: number): number {
+  if (!raw) return fallback;
+  const n = Number.parseInt(raw, 10);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function clampFloat(raw: string, fallback: number, min: number, max: number): number {
+  if (!raw) return fallback;
+  const n = Number.parseFloat(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, n));
+}
+
+function parseBool(raw: string, fallback: boolean): boolean {
+  if (!raw) return fallback;
+  if (raw === '0' || raw === 'false' || raw === 'off' || raw === 'no') return false;
+  if (raw === '1' || raw === 'true' || raw === 'on' || raw === 'yes') return true;
+  return fallback;
+}
+
+export function parseChartQueryParams(query: Record<string, unknown>): WidgetChartOptions {
+  const get = (key: string): string => {
+    const raw = Array.isArray(query[key]) ? query[key][0] : query[key];
+    return typeof raw === 'string' ? raw.trim() : '';
+  };
+  const theme: WidgetChartTheme = get('theme').toLowerCase() === 'light' ? 'light' : 'dark';
+  const rawDays = get('days');
+  const days: WidgetChartDays = rawDays === '7' ? 7 : rawDays === '14' ? 14 : 30;
+  const rawStyle = get('style').toLowerCase() as WidgetChartStyle;
+  const style: WidgetChartStyle = VALID_STYLES.includes(rawStyle)
+    ? rawStyle
+    : DEFAULT_WIDGET_OPTIONS.style;
+  const rawSeed = get('seed').toLowerCase() as WidgetChartSeed;
+  const seed: WidgetChartSeed = VALID_SEEDS.includes(rawSeed)
+    ? rawSeed
+    : DEFAULT_WIDGET_OPTIONS.seed;
+  const rawSize = get('size').toLowerCase() as WidgetChartSize;
+  const size: WidgetChartSize = VALID_SIZES.includes(rawSize)
+    ? rawSize
+    : DEFAULT_WIDGET_OPTIONS.size;
+  const rawScale = get('scale').toLowerCase() as WidgetTextScale;
+  const textScale: WidgetTextScale = VALID_SCALES.includes(rawScale)
+    ? rawScale
+    : DEFAULT_WIDGET_OPTIONS.textScale;
+
+  const rawAccent = get('accent').replace(/^#/, '').trim();
+  const accentHex = /^[a-f0-9]{6}$/i.test(rawAccent) ? rawAccent.toLowerCase() : '';
+  const rawTitle = get('title').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 32);
+
+  return {
+    theme,
+    days,
+    style,
+    seed,
+    size,
+    textScale,
+    bgOpacity: clampInt(get('bg'), DEFAULT_WIDGET_OPTIONS.bgOpacity, 0, 100),
+    radius: clampInt(get('radius'), DEFAULT_WIDGET_OPTIONS.radius, 0, 44),
+    strokeWidth: clampFloat(get('stroke'), DEFAULT_WIDGET_OPTIONS.strokeWidth, 2, 6),
+    accentHex,
+    title: rawTitle,
+    showHeader: parseBool(get('header'), DEFAULT_WIDGET_OPTIONS.showHeader),
+    showDelta: parseBool(get('delta'), DEFAULT_WIDGET_OPTIONS.showDelta),
+    showGrid: parseBool(get('grid'), DEFAULT_WIDGET_OPTIONS.showGrid),
+    showDots: parseBool(get('dots'), DEFAULT_WIDGET_OPTIONS.showDots),
+    showSubjects: parseBool(get('subs'), DEFAULT_WIDGET_OPTIONS.showSubjects),
+    showBorder: parseBool(get('border'), DEFAULT_WIDGET_OPTIONS.showBorder),
+  };
+}
+
+export function serializeWidgetQueryParams(opts: WidgetChartOptions): string {
+  const params = new URLSearchParams();
+  params.set('theme', opts.theme);
+  params.set('style', opts.style);
+  if (opts.style === 'material-you') params.set('seed', opts.seed);
+  params.set('size', opts.size);
+  params.set('scale', opts.textScale);
+  params.set('days', String(opts.days));
+  if (opts.bgOpacity !== 100) params.set('bg', String(opts.bgOpacity));
+  if (opts.radius !== 26) params.set('radius', String(opts.radius));
+  if (opts.strokeWidth !== 4) params.set('stroke', String(opts.strokeWidth));
+  if (opts.accentHex && /^[a-f0-9]{6}$/i.test(opts.accentHex)) {
+    params.set('accent', opts.accentHex.toLowerCase());
+  }
+  if (opts.title && opts.title.trim()) {
+    params.set('title', opts.title.trim().slice(0, 32));
+  }
+  if (!opts.showHeader) params.set('header', '0');
+  if (!opts.showDelta) params.set('delta', '0');
+  if (!opts.showGrid) params.set('grid', '0');
+  if (!opts.showDots) params.set('dots', '0');
+  if (!opts.showSubjects) params.set('subs', '0');
+  if (!opts.showBorder) params.set('border', '0');
+  return params.toString();
 }
 
 export function decodeFirestoreFieldsToWidgetPayload(
@@ -175,44 +515,22 @@ export function decodeFirestoreFieldsToWidgetPayload(
 
 export function buildBacklogWidgetSvg(
   payload: WidgetFeedPayload,
-  opts: { theme: WidgetChartTheme; days: WidgetChartDays },
+  partialOpts: Partial<WidgetChartOptions>,
 ): string {
+  const opts: WidgetChartOptions = { ...DEFAULT_WIDGET_OPTIONS, ...partialOpts };
   const isDark = opts.theme === 'dark';
-  const W = 840;
-  const H = 440;
-  const OUT_W = 1260;
-  const OUT_H = 660;
+  const palette = resolveWidgetPalette(opts.theme, opts.style, opts.seed);
+  const { W, H, OUT_W, OUT_H } = SIZE_DIMENSIONS[opts.size] ?? SIZE_DIMENSIONS['4x3'];
+  const s = TEXT_SCALE_FACTOR[opts.textScale] ?? 1.18;
+  const isCompact = opts.size === '2x2';
+  const isWide = opts.size === '4x2';
+  const isTall = opts.size === '4x4';
 
   const fontSans = 'Liberation Sans, DejaVu Sans, sans-serif';
   const fontMono = 'Liberation Mono, DejaVu Sans Mono, monospace';
 
-  const palette = isDark
-    ? {
-        bgStart: '#0c1222',
-        bgEnd: '#141e35',
-        cardBorder: 'rgba(148,163,184,0.20)',
-        textPrimary: '#f8fafc',
-        textMuted: '#94a3b8',
-        textSubtle: '#64748b',
-        grid: 'rgba(148,163,184,0.16)',
-        divider: 'rgba(148,163,184,0.14)',
-        track: 'rgba(148,163,184,0.16)',
-        badgeBg: 'rgba(148,163,184,0.14)',
-        glowOpacity: '0.18',
-      }
-    : {
-        bgStart: '#ffffff',
-        bgEnd: '#f1f5f9',
-        cardBorder: '#cbd5e1',
-        textPrimary: '#0f172a',
-        textMuted: '#475569',
-        textSubtle: '#64748b',
-        grid: 'rgba(100,116,139,0.20)',
-        divider: 'rgba(100,116,139,0.16)',
-        track: '#e2e8f0',
-        badgeBg: 'rgba(15,23,42,0.06)',
-        glowOpacity: '0.12',
-      };
+  const bgAlpha = Math.max(0, Math.min(1, opts.bgOpacity / 100));
+  const dotFill = bgAlpha < 0.25 ? (isDark ? '#0F172A' : '#FFFFFF') : palette.cardBg;
 
   const rawSeries = payload.history.slice(-opts.days);
   const series: WidgetHistoryPoint[] =
@@ -229,41 +547,116 @@ export function buildBacklogWidgetSvg(
   else if (delta !== null && delta > 0) trendKind = 'up';
   else if (payload.total === 0) trendKind = 'down';
 
-  const trendColor =
-    trendKind === 'down'
-      ? isDark ? '#34d399' : '#059669'
+  const trendColor = opts.accentHex && /^[a-f0-9]{6}$/i.test(opts.accentHex)
+    ? `#${opts.accentHex}`
+    : trendKind === 'down'
+      ? palette.trendDown
       : trendKind === 'up'
-        ? isDark ? '#fb7185' : '#e11d48'
-        : isDark ? '#818cf8' : '#4f46e5';
-
-  const deltaBg =
-    trendKind === 'down'
-      ? isDark ? 'rgba(52,211,153,0.16)' : 'rgba(5,150,105,0.12)'
-      : trendKind === 'up'
-        ? isDark ? 'rgba(251,113,133,0.16)' : 'rgba(225,29,72,0.12)'
-        : isDark ? 'rgba(129,140,248,0.18)' : 'rgba(79,70,229,0.10)';
+        ? palette.trendUp
+        : palette.trendFlat;
 
   const deltaLabel =
     delta !== null
       ? delta < 0
-        ? `-${Math.abs(delta)} vs prev`
+        ? `-${Math.abs(delta)} cleared`
         : delta > 0
-          ? `+${delta} vs prev`
-          : 'No change'
+          ? `+${delta} added`
+          : 'Steady'
       : payload.total === 0
         ? 'All clear'
-        : 'First check-in';
+        : 'Day 1';
 
+  const headerTitleText = escapeXml((opts.title && opts.title.trim()) || 'Backlog');
   const streamText = escapeXml(payload.stream || 'Recall OS');
-  const dateDisplay = payload.date ? formatShortDate(payload.date) : 'Waiting for check-in';
+  const dateDisplay = payload.date ? formatShortDate(payload.date) : 'Waiting';
+
+  const padX = isCompact ? 34 : 42;
+  const topY = isCompact ? 36 : 42;
+
+  // Scaled, bold, phone-readable typography sizes
+  const fsHeader = Math.round((isCompact ? 19 : 19) * s);
+  const fsDate = Math.round((isCompact ? 17 : 18) * s);
+  const fsTotal = Math.round((isCompact ? 76 : isTall ? 92 : isWide ? 64 : 80) * s);
+  const fsUnit = Math.round((isCompact ? 20 : isWide ? 18 : 22) * s);
+  const fsMeta = Math.round((isCompact ? 16 : isWide ? 15 : 18) * s);
+  const fsDelta = Math.round((isCompact ? 19 : isWide ? 18 : 21) * s);
+  const fsAxis = Math.round((isCompact ? 17 : isWide ? 16 : 18) * s);
+  const fsSubName = Math.round((isCompact ? 18 : isWide ? 16 : 19) * s);
+  const fsSubVal = Math.round((isCompact ? 20 : isWide ? 18 : 22) * s);
+
+  let cursorY = topY;
+  let headerSvg = '';
+  if (opts.showHeader) {
+    const headerBaseline = cursorY + fsHeader * 0.8;
+    const leftText = isCompact
+      ? headerTitleText
+      : `${headerTitleText}  ·  ${streamText}`;
+    headerSvg = `
+    <text x="${padX}" y="${headerBaseline.toFixed(1)}" font-family="${fontSans}" font-size="${fsHeader}" font-weight="700" fill="${palette.textMuted}">${leftText}</text>
+    <text x="${W - padX}" y="${headerBaseline.toFixed(1)}" text-anchor="end" font-family="${fontSans}" font-size="${fsDate}" font-weight="600" fill="${palette.textSubtle}">${escapeXml(dateDisplay)}</text>`;
+    cursorY = headerBaseline + (isCompact ? 16 : 18);
+  }
+
+  // Hero KPI block
+  const totalStr = String(payload.total);
+  const kpiBaseline = cursorY + fsTotal * 0.82;
+  const totalWidthEst = totalStr.length * fsTotal * 0.61;
+  const unitX = padX + totalWidthEst + (isCompact ? 14 : 18);
   const subTitle = escapeXml(
-    `${opts.days}d trend · ${rawSeries.length} ${rawSeries.length === 1 ? 'log' : 'logs'}`,
+    isCompact
+      ? `${opts.days}d · ${rawSeries.length} logs`
+      : `${opts.days}d trend · ${rawSeries.length} ${rawSeries.length === 1 ? 'log' : 'logs'}`,
   );
 
-  const padL = 62;
-  const padR = 36;
-  const plotTop = 148;
-  const plotBottom = 314;
+  const arrowScale = Math.max(1.1, s * 1.15);
+  const arrowPath =
+    trendKind === 'down'
+      ? 'M 0 0 L 5.5 5.5 L 9.5 1.5 L 14 6 M 10 6 L 14 6 L 14 2'
+      : trendKind === 'up'
+        ? 'M 0 6 L 5.5 0.5 L 9.5 4.5 L 14 0 M 10 0 L 14 0 L 14 4'
+        : 'M 0 3 L 13 3';
+  const deltaTextW = deltaLabel.length * fsDelta * 0.56 + 24 * arrowScale * 0.8;
+
+  const deltaSvg = opts.showDelta
+    ? `
+    <g transform="translate(${(W - padX - deltaTextW).toFixed(1)}, ${(kpiBaseline - (isCompact ? fsDelta * 0.25 : fsTotal * 0.30)).toFixed(1)})">
+      <path d="${arrowPath}" transform="translate(0, ${(-7 * arrowScale).toFixed(1)}) scale(${arrowScale.toFixed(2)})" fill="none" stroke="${trendColor}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+      <text x="${(18 * arrowScale + 6).toFixed(1)}" y="0" font-family="${fontSans}" font-size="${fsDelta}" font-weight="700" fill="${trendColor}">${escapeXml(deltaLabel)}</text>
+    </g>`
+    : '';
+
+  const showUnitInline = !isCompact || totalStr.length <= 2;
+  const kpiSvg = `
+    <text x="${padX}" y="${kpiBaseline.toFixed(1)}" font-family="${fontMono}" font-size="${fsTotal}" font-weight="700" fill="${palette.textPrimary}">${totalStr}</text>
+    ${showUnitInline
+      ? `<text x="${unitX.toFixed(1)}" y="${(kpiBaseline - fsMeta - 10).toFixed(1)}" font-family="${fontSans}" font-size="${fsUnit}" font-weight="700" fill="${palette.textMuted}">${payload.total === 1 ? 'pending' : 'pending'}</text>
+         <text x="${unitX.toFixed(1)}" y="${(kpiBaseline - 4).toFixed(1)}" font-family="${fontSans}" font-size="${fsMeta}" font-weight="500" fill="${palette.textSubtle}">${subTitle}</text>`
+      : `<text x="${padX}" y="${(kpiBaseline + fsMeta + 8).toFixed(1)}" font-family="${fontSans}" font-size="${fsMeta}" font-weight="600" fill="${palette.textSubtle}">pending · ${subTitle}</text>`}
+    ${deltaSvg}`;
+
+  const kpiBottom = showUnitInline ? kpiBaseline + (isCompact ? 24 : 26) : kpiBaseline + fsMeta + 24;
+
+  // Subjects bottom strip dimensions (adaptive for 2×2 / 4×2 / 4×3 / 4×4)
+  const maxSubs = isCompact ? 3 : isTall ? 5 : isWide ? 4 : 4;
+  const subEntries = Object.entries(payload.bySub)
+    .map(([name, count]) => ({ name, count: Math.max(0, count) }))
+    .sort((a, b) => b.count - a.count)
+    .slice(0, maxSubs);
+  const subSectionH = opts.showSubjects
+    ? isCompact
+      ? 110
+      : isWide
+        ? 86
+        : isTall
+          ? 172
+          : 120
+    : 0;
+
+  const plotTop = kpiBottom + (isWide ? 10 : 18);
+  const xLabelH = opts.showGrid ? Math.round(fsAxis + 18) : 10;
+  const plotBottom = Math.max(plotTop + 110, H - subSectionH - xLabelH - (opts.showSubjects ? 16 : 26));
+  const padL = opts.showGrid ? Math.round(padX + fsAxis * 2.1 + 10) : padX;
+  const padR = padX;
   const plotW = W - padL - padR;
   const plotH = plotBottom - plotTop;
 
@@ -304,145 +697,227 @@ export function buildBacklogWidgetSvg(
     areaPath = `${linePath} L ${last.x.toFixed(1)} ${plotBottom.toFixed(1)} L ${first.x.toFixed(1)} ${plotBottom.toFixed(1)} Z`;
   }
 
-  const yTicks = [
-    { val: yMax, y: yAt(yMax) },
-    { val: yMid, y: yAt(yMid) },
-    { val: 0, y: yAt(0) },
-  ];
-  const gridSvg = yTicks
-    .map(
-      (t, i) => `
-      <line x1="${padL}" y1="${t.y.toFixed(1)}" x2="${padL + plotW}" y2="${t.y.toFixed(1)}"
-        stroke="${palette.grid}" stroke-width="1" ${i < 2 ? 'stroke-dasharray="4 6"' : ''} />
-      <text x="${padL - 12}" y="${(t.y + 4).toFixed(1)}" text-anchor="end"
-        font-family="${fontMono}" font-size="11.5" fill="${palette.textSubtle}">${t.val}</text>`,
-    )
-    .join('');
+  let gridSvg = '';
+  let xLabelsSvg = '';
+  if (opts.showGrid) {
+    const yTicks = isWide
+      ? [
+          { val: yMax, y: yAt(yMax) },
+          { val: 0, y: yAt(0) },
+        ]
+      : [
+          { val: yMax, y: yAt(yMax) },
+          { val: yMid, y: yAt(yMid) },
+          { val: 0, y: yAt(0) },
+        ];
+    gridSvg = yTicks
+      .map(
+        (t, i) => `
+        <line x1="${padL}" y1="${t.y.toFixed(1)}" x2="${padL + plotW}" y2="${t.y.toFixed(1)}"
+          stroke="${i === yTicks.length - 1 ? palette.axisLine : palette.grid}" stroke-width="1.4" ${i < yTicks.length - 1 ? 'stroke-dasharray="5 6"' : ''} />
+        <text x="${padL - 12}" y="${(t.y + fsAxis * 0.34).toFixed(1)}" text-anchor="end"
+          font-family="${fontMono}" font-size="${fsAxis}" font-weight="600" fill="${palette.textSubtle}">${t.val}</text>`,
+      )
+      .join('');
 
-  const xLabelIndices: number[] = [];
-  if (coords.length === 1 && coords[0].date) {
-    xLabelIndices.push(0);
-  } else if (coords.length === 2) {
-    xLabelIndices.push(0, 1);
-  } else if (coords.length >= 3) {
-    xLabelIndices.push(0, Math.floor((coords.length - 1) / 2), coords.length - 1);
+    const xLabelIndices: number[] = [];
+    if (coords.length === 1 && coords[0].date) {
+      xLabelIndices.push(0);
+    } else if (coords.length === 2 || isCompact) {
+      xLabelIndices.push(0, coords.length - 1);
+    } else if (coords.length >= 3) {
+      xLabelIndices.push(0, Math.floor((coords.length - 1) / 2), coords.length - 1);
+    }
+    xLabelsSvg = xLabelIndices
+      .map((idx, pos) => {
+        const pt = coords[idx];
+        if (!pt || !pt.date) return '';
+        const anchor =
+          xLabelIndices.length === 1
+            ? 'middle'
+            : pos === 0
+              ? 'start'
+              : pos === xLabelIndices.length - 1
+                ? 'end'
+                : 'middle';
+        return `<text x="${pt.x.toFixed(1)}" y="${(plotBottom + fsAxis + 12).toFixed(1)}" text-anchor="${anchor}"
+          font-family="${fontSans}" font-size="${fsAxis}" font-weight="600" fill="${palette.textSubtle}">${escapeXml(formatShortDate(pt.date))}</text>`;
+      })
+      .join('');
   }
-  const xLabelsSvg = xLabelIndices
-    .map((idx, pos) => {
-      const pt = coords[idx];
-      if (!pt.date) return '';
-      const anchor =
-        xLabelIndices.length === 1
-          ? 'middle'
-          : pos === 0
-            ? 'start'
-            : pos === xLabelIndices.length - 1
-              ? 'end'
-              : 'middle';
-      return `<text x="${pt.x.toFixed(1)}" y="${plotBottom + 20}" text-anchor="${anchor}"
-        font-family="${fontSans}" font-size="11.5" font-weight="500" fill="${palette.textSubtle}">${escapeXml(formatShortDate(pt.date))}</text>`;
-    })
-    .join('');
 
+  const strokeW = Math.max(2, Math.min(6, opts.strokeWidth));
+  const dotR = Math.max(4.5, strokeW + 1.8);
+  const dotStep = coords.length > 14 ? Math.ceil(coords.length / 10) : 1;
   const dotsSvg =
-    coords.length <= 14 && coords.length > 1
+    opts.showDots && coords.length > 1
       ? coords
           .slice(0, -1)
+          .filter((_, idx) => idx % dotStep === 0)
           .map(
-            (pt) => `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="3"
-              fill="${palette.bgStart}" stroke="${trendColor}" stroke-width="1.8" opacity="0.85" />`,
+            (pt) => `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${dotR.toFixed(1)}"
+              fill="${dotFill}" stroke="${trendColor}" stroke-width="${(strokeW * 0.72).toFixed(1)}" />`,
           )
           .join('')
       : '';
 
   const lastPt = coords[coords.length - 1];
+  const lastDotSvg = opts.showDots
+    ? `<circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="${(dotR + 6).toFixed(1)}" fill="${trendColor}" opacity="0.18" />
+       <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="${(dotR + 1.2).toFixed(1)}" fill="${dotFill}" stroke="${trendColor}" stroke-width="${(strokeW * 0.85).toFixed(1)}" />`
+    : '';
 
-  const subEntries = Object.entries(payload.bySub)
-    .map(([name, count]) => ({ name, count: Math.max(0, count) }))
-    .sort((a, b) => b.count - a.count)
-    .slice(0, 5);
-  const subTotal = subEntries.reduce((acc, s) => acc + s.count, 0);
-  const maxSub = Math.max(...subEntries.map((s) => s.count), 1);
-
+  // Subject breakdown section
   let subjectsSvg = '';
-  if (subEntries.length > 0) {
-    const stripX = 34;
-    const stripW = W - 68;
-    const gap = 16;
-    const colW = (stripW - gap * (subEntries.length - 1)) / subEntries.length;
-    subjectsSvg = subEntries
-      .map((s, idx) => {
-        const cx = stripX + idx * (colW + gap);
-        const color = SUBJECT_COLORS[s.name] || (isDark ? '#818cf8' : '#4f46e5');
-        const shortName = escapeXml(SUBJECT_SHORT[s.name] || s.name.slice(0, 7));
-        const ratio = subTotal > 0 ? Math.max(s.count / maxSub, s.count > 0 ? 0.08 : 0) : 0;
-        const barW = ratio * colW;
-        return `
-        <g>
-          <circle cx="${(cx + 4.5).toFixed(1)}" cy="382" r="4" fill="${color}" />
-          <text x="${(cx + 14).toFixed(1)}" y="386" font-family="${fontSans}" font-size="12" font-weight="600" fill="${palette.textMuted}">${shortName}</text>
-          <text x="${(cx + colW).toFixed(1)}" y="386" text-anchor="end" font-family="${fontMono}" font-size="12.5" font-weight="700" fill="${palette.textPrimary}">${s.count}</text>
-          <rect x="${cx.toFixed(1)}" y="396" width="${colW.toFixed(1)}" height="6" rx="3" fill="${palette.track}" />
-          ${barW > 0 ? `<rect x="${cx.toFixed(1)}" y="396" width="${barW.toFixed(1)}" height="6" rx="3" fill="${color}" />` : ''}
-        </g>`;
-      })
-      .join('');
-  } else {
-    subjectsSvg = `<text x="${W / 2}" y="392" text-anchor="middle" font-family="${fontSans}" font-size="12" fill="${palette.textSubtle}">No subject backlog breakdown yet</text>`;
+  if (opts.showSubjects) {
+    const divY = H - subSectionH - 4;
+    const maxSub = Math.max(...subEntries.map((x) => x.count), 1);
+    const barH = isWide ? 7 : isCompact ? 8 : 9;
+    if (subEntries.length === 0) {
+      subjectsSvg = `
+        <line x1="${padX}" y1="${divY}" x2="${W - padX}" y2="${divY}" stroke="${palette.divider}" stroke-width="1.2" />
+        <text x="${W / 2}" y="${(divY + subSectionH * 0.55).toFixed(1)}" text-anchor="middle" font-family="${fontSans}" font-size="${fsSubName}" font-weight="600" fill="${palette.textSubtle}">No subjects logged yet</text>`;
+    } else if (isTall) {
+      // Generous stacked rows on 4×4 square layout for ultra-large readability
+      const innerX = padX;
+      const innerW = W - padX * 2;
+      const rowH = Math.floor((subSectionH - 18) / subEntries.length);
+      const rows = subEntries
+        .map((sub, idx) => {
+          const ry = divY + 20 + idx * rowH;
+          const color = SUBJECT_COLORS[sub.name] || palette.accent;
+          const shortName = escapeXml(SUBJECT_SHORT[sub.name] || sub.name.slice(0, 8));
+          const ratio = sub.count > 0 ? Math.max(sub.count / maxSub, 0.06) : 0;
+          const labelW = 104;
+          const valW = 54;
+          const barX = innerX + labelW;
+          const barTotalW = innerW - labelW - valW;
+          return `
+            <g>
+              <text x="${innerX}" y="${(ry + rowH * 0.42).toFixed(1)}" font-family="${fontSans}" font-size="${fsSubName}" font-weight="700" fill="${palette.textMuted}">${shortName}</text>
+              <rect x="${barX}" y="${(ry + rowH * 0.42 - barH + 1).toFixed(1)}" width="${barTotalW}" height="${barH + 1}" rx="${((barH + 1) / 2).toFixed(1)}" fill="${palette.track}" />
+              ${ratio > 0 ? `<rect x="${barX}" y="${(ry + rowH * 0.42 - barH + 1).toFixed(1)}" width="${(ratio * barTotalW).toFixed(1)}" height="${barH + 1}" rx="${((barH + 1) / 2).toFixed(1)}" fill="${color}" />` : ''}
+              <text x="${W - padX}" y="${(ry + rowH * 0.42).toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="${fsSubVal}" font-weight="700" fill="${palette.textPrimary}">${sub.count}</text>
+            </g>`;
+        })
+        .join('');
+      subjectsSvg = `
+        <line x1="${padX}" y1="${divY}" x2="${W - padX}" y2="${divY}" stroke="${palette.divider}" stroke-width="1.2" />
+        ${rows}`;
+    } else if (isWide) {
+      // Compact 1-row horizontal strip for 4×2
+      const stripW = W - padX * 2;
+      const gap = 22;
+      const colW = (stripW - gap * (subEntries.length - 1)) / subEntries.length;
+      const textY = divY + 34;
+      const barY = divY + 46;
+      const cols = subEntries
+        .map((sub, idx) => {
+          const cx = padX + idx * (colW + gap);
+          const color = SUBJECT_COLORS[sub.name] || palette.accent;
+          const shortName = escapeXml(SUBJECT_SHORT[sub.name] || sub.name.slice(0, 7));
+          const ratio = sub.count > 0 ? Math.max(sub.count / maxSub, 0.08) : 0;
+          return `
+            <g>
+              <text x="${cx.toFixed(1)}" y="${textY}" font-family="${fontSans}" font-size="${fsSubName}" font-weight="700" fill="${palette.textMuted}">${shortName}</text>
+              <text x="${(cx + colW).toFixed(1)}" y="${textY}" text-anchor="end" font-family="${fontMono}" font-size="${fsSubVal}" font-weight="700" fill="${palette.textPrimary}">${sub.count}</text>
+              <rect x="${cx.toFixed(1)}" y="${barY}" width="${colW.toFixed(1)}" height="${barH}" rx="${barH / 2}" fill="${palette.track}" />
+              ${ratio > 0 ? `<rect x="${cx.toFixed(1)}" y="${barY}" width="${(ratio * colW).toFixed(1)}" height="${barH}" rx="${barH / 2}" fill="${color}" />` : ''}
+            </g>`;
+        })
+        .join('');
+      subjectsSvg = `
+        <line x1="${padX}" y1="${divY}" x2="${W - padX}" y2="${divY}" stroke="${palette.divider}" stroke-width="1.2" />
+        ${cols}`;
+    } else {
+      // Spacious 2-column grid for 4×3 (and 1-row 3-col for 2×2) with BIG readable labels!
+      const stripW = W - padX * 2;
+      if (isCompact) {
+        const gap = 18;
+        const colW = (stripW - gap * (subEntries.length - 1)) / subEntries.length;
+        const textY = divY + 42;
+        const barY = divY + 56;
+        const cols = subEntries
+          .map((sub, idx) => {
+            const cx = padX + idx * (colW + gap);
+            const color = SUBJECT_COLORS[sub.name] || palette.accent;
+            const shortName = escapeXml(SUBJECT_SHORT[sub.name] || sub.name.slice(0, 6));
+            const ratio = sub.count > 0 ? Math.max(sub.count / maxSub, 0.08) : 0;
+            return `
+              <g>
+                <text x="${cx.toFixed(1)}" y="${textY}" font-family="${fontSans}" font-size="${fsSubName}" font-weight="700" fill="${palette.textMuted}">${shortName}</text>
+                <text x="${(cx + colW).toFixed(1)}" y="${textY}" text-anchor="end" font-family="${fontMono}" font-size="${fsSubVal}" font-weight="700" fill="${palette.textPrimary}">${sub.count}</text>
+                <rect x="${cx.toFixed(1)}" y="${barY}" width="${colW.toFixed(1)}" height="${barH}" rx="${barH / 2}" fill="${palette.track}" />
+                ${ratio > 0 ? `<rect x="${cx.toFixed(1)}" y="${barY}" width="${(ratio * colW).toFixed(1)}" height="${barH}" rx="${barH / 2}" fill="${color}" />` : ''}
+              </g>`;
+          })
+          .join('');
+        subjectsSvg = `
+          <line x1="${padX}" y1="${divY}" x2="${W - padX}" y2="${divY}" stroke="${palette.divider}" stroke-width="1.2" />
+          ${cols}`;
+      } else {
+        // 4×3 default: crisp 2×2 grid of top 4 subjects with generous big text
+        const colGap = 34;
+        const colW = (stripW - colGap) / 2;
+        const rowH = 48;
+        const startY = divY + 28;
+        const cells = subEntries.slice(0, 4).map((sub, idx) => {
+          const col = idx % 2;
+          const row = Math.floor(idx / 2);
+          const cx = padX + col * (colW + colGap);
+          const cy = startY + row * rowH;
+          const color = SUBJECT_COLORS[sub.name] || palette.accent;
+          const shortName = escapeXml(SUBJECT_SHORT[sub.name] || sub.name.slice(0, 8));
+          const ratio = sub.count > 0 ? Math.max(sub.count / maxSub, 0.08) : 0;
+          return `
+            <g>
+              <text x="${cx.toFixed(1)}" y="${cy + 12}" font-family="${fontSans}" font-size="${fsSubName}" font-weight="700" fill="${palette.textMuted}">${shortName}</text>
+              <text x="${(cx + colW).toFixed(1)}" y="${cy + 12}" text-anchor="end" font-family="${fontMono}" font-size="${fsSubVal}" font-weight="700" fill="${palette.textPrimary}">${sub.count}</text>
+              <rect x="${cx.toFixed(1)}" y="${cy + 22}" width="${colW.toFixed(1)}" height="${barH}" rx="${barH / 2}" fill="${palette.track}" />
+              ${ratio > 0 ? `<rect x="${cx.toFixed(1)}" y="${cy + 22}" width="${(ratio * colW).toFixed(1)}" height="${barH}" rx="${barH / 2}" fill="${color}" />` : ''}
+            </g>`;
+        });
+        subjectsSvg = `
+          <line x1="${padX}" y1="${divY}" x2="${W - padX}" y2="${divY}" stroke="${palette.divider}" stroke-width="1.2" />
+          ${cells.join('')}`;
+      }
+    }
   }
 
-  const deltaPillW = Math.max(96, deltaLabel.length * 7.6 + 22);
-  const totalStr = String(payload.total);
-  const totalOffset = 34 + totalStr.length * 31 + 14;
+  const r = Math.max(0, Math.min(44, opts.radius));
+  const borderRect = opts.showBorder && bgAlpha > 0
+    ? `<rect x="0.9" y="0.9" width="${W - 1.8}" height="${H - 1.8}" rx="${Math.max(0, r - 0.8).toFixed(1)}" fill="none" stroke="${palette.cardBorder}" stroke-width="1.8" />`
+    : opts.showBorder
+      ? `<rect x="0.9" y="0.9" width="${W - 1.8}" height="${H - 1.8}" rx="${Math.max(0, r - 0.8).toFixed(1)}" fill="none" stroke="${palette.cardBorder}" stroke-opacity="0.45" stroke-width="1.5" />`
+      : '';
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${OUT_H}" viewBox="0 0 ${W} ${H}">
   <defs>
-    <linearGradient id="cardBg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="${palette.bgStart}" />
-      <stop offset="100%" stop-color="${palette.bgEnd}" />
-    </linearGradient>
-    <radialGradient id="cornerGlow" cx="0.88" cy="0.12" r="0.65">
-      <stop offset="0%" stop-color="${trendColor}" stop-opacity="${palette.glowOpacity}" />
-      <stop offset="100%" stop-color="${trendColor}" stop-opacity="0" />
-    </radialGradient>
     <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="${trendColor}" stop-opacity="${isDark ? '0.32' : '0.24'}" />
-      <stop offset="100%" stop-color="${trendColor}" stop-opacity="0.01" />
+      <stop offset="0%" stop-color="${trendColor}" stop-opacity="${isDark ? '0.26' : '0.20'}" />
+      <stop offset="100%" stop-color="${trendColor}" stop-opacity="0.0" />
     </linearGradient>
     <clipPath id="cardClip">
-      <rect x="0" y="0" width="${W}" height="${H}" rx="28" ry="28" />
+      <rect x="0" y="0" width="${W}" height="${H}" rx="${r}" ry="${r}" />
     </clipPath>
   </defs>
 
   <g clip-path="url(#cardClip)">
-    <rect x="0" y="0" width="${W}" height="${H}" rx="28" fill="url(#cardBg)" />
-    <rect x="0" y="0" width="${W}" height="${H}" rx="28" fill="url(#cornerGlow)" />
+    ${bgAlpha > 0 ? `<rect x="0" y="0" width="${W}" height="${H}" rx="${r}" fill="${palette.cardBg}" fill-opacity="${bgAlpha.toFixed(2)}" />` : ''}
 
-    <text x="34" y="42" font-family="${fontSans}" font-size="13" font-weight="700" letter-spacing="0.4" fill="${palette.textMuted}">BACKLOG TREND</text>
-    <rect x="158" y="25" width="${Math.max(76, streamText.length * 7.2 + 20)}" height="24" rx="12" fill="${palette.badgeBg}" />
-    <text x="${158 + Math.max(76, streamText.length * 7.2 + 20) / 2}" y="41" text-anchor="middle" font-family="${fontSans}" font-size="11.5" font-weight="600" fill="${palette.textPrimary}">${streamText}</text>
-
-    <text x="${W - 34}" y="42" text-anchor="end" font-family="${fontSans}" font-size="12.5" font-weight="600" fill="${palette.textSubtle}">${escapeXml(dateDisplay)}</text>
-
-    <text x="34" y="106" font-family="${fontMono}" font-size="52" font-weight="700" fill="${palette.textPrimary}">${totalStr}</text>
-    <text x="${totalOffset}" y="86" font-family="${fontSans}" font-size="14" font-weight="600" fill="${palette.textMuted}">pending items</text>
-    <text x="${totalOffset}" y="106" font-family="${fontSans}" font-size="12" font-weight="500" fill="${palette.textSubtle}">${subTitle}</text>
-
-    <rect x="${W - 34 - deltaPillW}" y="68" width="${deltaPillW}" height="32" rx="16" fill="${deltaBg}" />
-    <text x="${W - 34 - deltaPillW / 2}" y="89" text-anchor="middle" font-family="${fontSans}" font-size="13" font-weight="700" fill="${trendColor}">${escapeXml(deltaLabel)}</text>
+    ${headerSvg}
+    ${kpiSvg}
 
     ${gridSvg}
     <path d="${areaPath}" fill="url(#areaGrad)" />
-    <path d="${linePath}" fill="none" stroke="${trendColor}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" ${coords.length === 1 ? 'stroke-dasharray="6 6" opacity="0.55"' : ''} />
+    <path d="${linePath}" fill="none" stroke="${trendColor}" stroke-width="${strokeW.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" ${coords.length === 1 ? 'stroke-dasharray="8 7" opacity="0.7"' : ''} />
     ${dotsSvg}
-    <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="10" fill="${trendColor}" opacity="0.22" />
-    <circle cx="${lastPt.x.toFixed(1)}" cy="${lastPt.y.toFixed(1)}" r="5" fill="${palette.bgStart}" stroke="${trendColor}" stroke-width="2.8" />
+    ${lastDotSvg}
     ${xLabelsSvg}
 
-    <line x1="34" y1="358" x2="${W - 34}" y2="358" stroke="${palette.divider}" stroke-width="1" />
     ${subjectsSvg}
   </g>
 
-  <rect x="0.75" y="0.75" width="${W - 1.5}" height="${H - 1.5}" rx="27.5" fill="none" stroke="${palette.cardBorder}" stroke-width="1.5" />
+  ${borderRect}
 </svg>`;
 }
