@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Check,
@@ -19,6 +19,7 @@ import {
   rotateWidgetFeedInCloud,
   syncWidgetFeedInCloud,
 } from '../utils/firestoreSync';
+import { buildBacklogWidgetSvg } from '../utils/widgetChart';
 
 interface BacklogWidgetFeedCardProps {
   googleUser: User | null;
@@ -62,7 +63,7 @@ export function BacklogWidgetFeedCard({
   const [copiedKey, setCopiedKey] = useState<'url' | 'formula' | 'chart' | null>(null);
   const [chartTheme, setChartTheme] = useState<'dark' | 'light'>('dark');
   const [chartDays, setChartDays] = useState<14 | 30>(30);
-  const [previewError, setPreviewError] = useState(false);
+  const [endpointStatus, setEndpointStatus] = useState<'checking' | 'ok' | 'missing'>('checking');
 
   const loadFeed = useCallback(async () => {
     if (!googleUser?.uid) {
@@ -98,13 +99,56 @@ export function BacklogWidgetFeedCard({
   const maskedChartUrl = feed
     ? `${origin}/api/widget/backlog/${maskToken(feed.token)}/chart.png?theme=${chartTheme}&days=${chartDays}`
     : '';
-  const previewSrc = chartPngUrl
-    ? `${chartPngUrl}&v=${feed?.updatedAtMs ?? 0}`
-    : '';
 
+  // Render instant preview directly from synced feed data (works offline, on PWA, and before redeploy)
+  const previewSrc = useMemo(() => {
+    if (!feed) return '';
+    const bySub: Record<string, number> = {};
+    Object.entries(feed.bySub).forEach(([k, v]) => {
+      if (typeof v === 'number') bySub[k] = v;
+    });
+    const svg = buildBacklogWidgetSvg(
+      {
+        total: feed.total,
+        date: feed.date,
+        label: feed.total === 0 ? 'All clear' : `${feed.total} pending`,
+        stream: feed.streamLabel,
+        bySub,
+        topSubject: feed.topSubject,
+        topCount: feed.topCount,
+        history: feed.history ?? [],
+        updatedAt: new Date(feed.updatedAtMs ?? Date.now()).toISOString(),
+      },
+      { theme: chartTheme, days: chartDays },
+    );
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }, [feed, chartTheme, chartDays]);
+
+  // Check whether the hosted /api/widget/backlog PNG endpoint is actually deployed
   useEffect(() => {
-    setPreviewError(false);
-  }, [previewSrc]);
+    if (!feed || isPreviewHost || !chartPngUrl) {
+      setEndpointStatus('checking');
+      return;
+    }
+    let cancelled = false;
+    setEndpointStatus('checking');
+    fetch(chartPngUrl, { method: 'GET' })
+      .then((res) => {
+        if (cancelled) return;
+        const ctype = res.headers.get('content-type') || '';
+        if (res.ok && ctype.startsWith('image/')) {
+          setEndpointStatus('ok');
+        } else {
+          setEndpointStatus('missing');
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setEndpointStatus('missing');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [feed, isPreviewHost, chartPngUrl]);
 
   const subjectKeys = feed
     ? Object.keys(feed.bySub).slice(0, 3)
@@ -305,22 +349,15 @@ export function BacklogWidgetFeedCard({
             </div>
 
             <div className="rounded-2xl overflow-hidden border border-slate-200/70 dark:border-white/10 bg-slate-900/5 dark:bg-slate-950/30">
-              {previewError ? (
-                <div className="px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400">
-                  Graph preview could not load right now. Try clicking Sync now or check your connection.
-                </div>
-              ) : (
-                <img
-                  src={previewSrc}
-                  alt="Backlog trend graph widget preview"
-                  className="w-full h-auto block"
-                  onError={() => setPreviewError(true)}
-                />
-              )}
+              <img
+                src={previewSrc}
+                alt="Backlog trend graph widget preview"
+                className="w-full h-auto block"
+              />
             </div>
 
             {/* Graph image URL */}
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex items-center gap-2">
                 <code className="flex-1 min-w-0 rounded-lg liquid-glass-inset px-3 py-2 text-[11px] font-mono text-slate-800 dark:text-slate-100 truncate select-all">
                   {showUrl ? chartPngUrl : maskedChartUrl}
@@ -343,11 +380,15 @@ export function BacklogWidgetFeedCard({
                   )}
                 </button>
               </div>
-              {isPreviewHost && (
+              {isPreviewHost ? (
                 <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200 leading-relaxed">
-                  You are on a private preview link (<span className="font-mono">ais-dev / ais-pre</span>). External apps like KWGT cannot open preview links — publish your app, open the live public URL, and copy the Graph URL from there.
+                  You are on a private preview link (<span className="font-mono">ais-dev / ais-pre</span>). External apps like KWGT cannot open preview links — copy the Graph URL from your live published site.
                 </div>
-              )}
+              ) : endpointStatus === 'missing' ? (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200 leading-relaxed">
+                  The preview above is live from your synced data, but the external KWGT endpoint (<span className="font-mono">/api/widget/...</span>) is not deployed on this host yet. Push and redeploy the latest code to Vercel so KWGT can load the PNG.
+                </div>
+              ) : null}
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
                 For KWGT on Android: add <span className="font-semibold">Image</span> → tap Bitmap → enable formula → paste this URL. Updates automatically whenever you log backlog (tap Sync now after editing older entries).
               </p>
