@@ -58,6 +58,7 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { GlassLabLockModal, LiquidGlassLabPanel } from './LiquidGlassLab';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { DeveloperPerformancePanel } from './DeveloperPerformancePanel';
+import { BacklogWidgetFeedCard } from './BacklogWidgetFeedCard';
 
 interface SettingsViewProps {
   state: AppState;
@@ -83,6 +84,7 @@ interface SettingsViewProps {
     isDevAdmin: boolean;
   };
   onOpenDeveloper?: () => void;
+  onWidgetTokenChange?: (token: string | null) => void;
   onToast: (msg: string) => void;
 }
 
@@ -107,6 +109,7 @@ export function SettingsView({
   onLoadSample,
   cloudStorageInfo,
   onOpenDeveloper,
+  onWidgetTokenChange,
   onToast,
 }: SettingsViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1127,6 +1130,21 @@ export function SettingsView({
               </div>
             </div>
           </section>
+
+          {/* Read-only Backlog Widget Feed (Android / KWGT) */}
+          <BacklogWidgetFeedCard
+            googleUser={googleUser}
+            state={state}
+            isStoragePaused={
+              Boolean(
+                cloudStorageInfo &&
+                  !cloudStorageInfo.isDevAdmin &&
+                  cloudStorageInfo.quotaKb === 0,
+              )
+            }
+            onTokenChange={(tok) => onWidgetTokenChange?.(tok)}
+            onToast={onToast}
+          />
 
           {/* Offline App Install */}
           <section className="liquid-glass p-6 space-y-3">

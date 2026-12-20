@@ -36,6 +36,7 @@ import type {
   Subject,
   ThemeMode,
   UiStyle,
+  WidgetFeedRecord,
 } from '../types';
 import {
   DEFAULT_PREFS,
@@ -47,6 +48,7 @@ import {
   ALL_EXAM_TARGETS,
   ALL_SUBJECTS,
   coerceExamForStream,
+  getStreamConfig,
   getSubjectsForStream,
   inferStreamFromExam,
   isValidStreamId,
@@ -2340,5 +2342,263 @@ export async function deleteAllUserDataByDeveloper(
   }
 
   return { deletedDocs };
+}
+
+// ============================================================================
+// Read-Only Backlog Widget Feed Helpers (KWGT / Android Home-Screen Widgets)
+// ============================================================================
+
+const WIDGET_TOKEN_REGEX = /^wf_[a-f0-9]{48}$/;
+const WIDGET_HISTORY_ENTRY_REGEX = /^(\d{4}-\d{2}-\d{2}):(\d{1,4})$/;
+
+export function isValidWidgetFeedToken(token: string): boolean {
+  return WIDGET_TOKEN_REGEX.test(token);
+}
+
+export function generateWidgetFeedToken(): string {
+  const bytes = new Uint8Array(24);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    throw new Error('Secure random generator is unavailable in this browser.');
+  }
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  return `wf_${hex}`;
+}
+
+export function buildWidgetFeedSnapshot(state: AppState): {
+  total: number;
+  date: string;
+  streamLabel: string;
+  bySub: Partial<Record<Subject, number>>;
+  topSubject: Subject | '';
+  topCount: number;
+  history: Array<{ date: string; total: number }>;
+  historyRaw: string[];
+} {
+  const sorted = [...state.bl]
+    .filter((entry) => DATE_REGEX.test(entry.date))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const latest = sorted.length > 0 ? sorted[sorted.length - 1] : null;
+  const streamSubjects = getSubjectsForStream(state.prefs.stream);
+  const bySub: Partial<Record<Subject, number>> = {};
+
+  streamSubjects.forEach((sub) => {
+    const raw = latest?.bySub?.[sub] ?? 0;
+    bySub[sub] = clampInt(raw, 0, 999, 0);
+  });
+
+  if (latest?.bySub) {
+    Object.entries(latest.bySub).forEach(([subKey, val]) => {
+      if (ALL_SUBJECTS.includes(subKey as Subject) && !(subKey in bySub)) {
+        const clamped = clampInt(val, 0, 999, 0);
+        if (clamped > 0) {
+          bySub[subKey as Subject] = clamped;
+        }
+      }
+    });
+  }
+
+  let topSubject: Subject | '' = '';
+  let topCount = 0;
+  Object.entries(bySub).forEach(([subKey, count]) => {
+    const n = count ?? 0;
+    if (n > topCount) {
+      topCount = n;
+      topSubject = subKey as Subject;
+    }
+  });
+
+  const total = clampInt(sumSubjectCounts(bySub), 0, 9990, 0);
+  const streamLabel = clampStr(getStreamConfig(state.prefs.stream).shortLabel, 60);
+  const date = latest?.date && DATE_REGEX.test(latest.date) ? latest.date : '';
+
+  const recent = sorted.slice(-30);
+  const history = recent.map((entry) => ({
+    date: entry.date,
+    total: clampInt(entry.total, 0, 9990, 0),
+  }));
+  const historyRaw = history.map((h) => `${h.date}:${h.total}`);
+
+  return {
+    total,
+    date,
+    streamLabel,
+    bySub,
+    topSubject,
+    topCount: clampInt(topCount, 0, 999, 0),
+    history,
+    historyRaw,
+  };
+}
+
+function parseWidgetHistory(raw: unknown): Array<{ date: string; total: number }> {
+  if (!Array.isArray(raw)) return [];
+  const parsed: Array<{ date: string; total: number }> = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const match = WIDGET_HISTORY_ENTRY_REGEX.exec(item.trim());
+    if (!match) continue;
+    parsed.push({
+      date: match[1],
+      total: clampInt(match[2], 0, 9990, 0),
+    });
+  }
+  return parsed.sort((a, b) => a.date.localeCompare(b.date)).slice(-30);
+}
+
+function parseWidgetFeedDoc(
+  token: string,
+  data: Record<string, unknown>,
+): WidgetFeedRecord {
+  const bySub: Partial<Record<Subject, number>> = {};
+  if (data.bySub && typeof data.bySub === 'object') {
+    Object.entries(data.bySub as Record<string, unknown>).forEach(([k, v]) => {
+      if (ALL_SUBJECTS.includes(k as Subject)) {
+        bySub[k as Subject] = clampInt(v, 0, 999, 0);
+      }
+    });
+  }
+  const rawTop = typeof data.topSubject === 'string' ? data.topSubject : '';
+  const topSubject: Subject | '' = ALL_SUBJECTS.includes(rawTop as Subject)
+    ? (rawTop as Subject)
+    : '';
+
+  return {
+    token,
+    ownerId: clampStr(data.ownerId, 128),
+    total: clampInt(data.total, 0, 9990, 0),
+    date: sanitizeOptionalDate(data.date),
+    streamLabel: clampStr(data.streamLabel, 60),
+    bySub,
+    topSubject,
+    topCount: clampInt(data.topCount, 0, 999, 0),
+    history: parseWidgetHistory(data.history),
+    createdAtMs: parseTimestampMs(data.createdAt),
+    updatedAtMs: parseTimestampMs(data.updatedAt),
+  };
+}
+
+export async function fetchMyWidgetFeed(
+  uid: string,
+): Promise<WidgetFeedRecord | null> {
+  try {
+    const snap = await getDocs(
+      query(
+        collection(db, 'widgetFeeds'),
+        where('ownerId', '==', uid),
+        limit(1),
+      ),
+    );
+    if (snap.empty) return null;
+    const docSnap = snap.docs[0];
+    return parseWidgetFeedDoc(
+      docSnap.id,
+      docSnap.data() as Record<string, unknown>,
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'widgetFeeds');
+  }
+}
+
+export async function createWidgetFeedInCloud(
+  uid: string,
+  state: AppState,
+): Promise<WidgetFeedRecord> {
+  const token = generateWidgetFeedToken();
+  const path = `widgetFeeds/${token}`;
+  const snapshot = buildWidgetFeedSnapshot(state);
+
+  try {
+    await setDoc(doc(db, 'widgetFeeds', token), {
+      ownerId: uid,
+      total: snapshot.total,
+      date: snapshot.date,
+      streamLabel: snapshot.streamLabel,
+      bySub: snapshot.bySub,
+      topSubject: snapshot.topSubject,
+      topCount: snapshot.topCount,
+      history: snapshot.historyRaw,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+    const now = Date.now();
+    return {
+      token,
+      ownerId: uid,
+      total: snapshot.total,
+      date: snapshot.date,
+      streamLabel: snapshot.streamLabel,
+      bySub: snapshot.bySub,
+      topSubject: snapshot.topSubject,
+      topCount: snapshot.topCount,
+      history: snapshot.history,
+      createdAtMs: now,
+      updatedAtMs: now,
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
+export async function syncWidgetFeedInCloud(
+  token: string,
+  state: AppState,
+): Promise<WidgetFeedRecord | null> {
+  if (!isValidWidgetFeedToken(token)) return null;
+  const path = `widgetFeeds/${token}`;
+  const snapshot = buildWidgetFeedSnapshot(state);
+
+  try {
+    await updateDoc(doc(db, 'widgetFeeds', token), {
+      total: snapshot.total,
+      date: snapshot.date,
+      streamLabel: snapshot.streamLabel,
+      bySub: snapshot.bySub,
+      topSubject: snapshot.topSubject,
+      topCount: snapshot.topCount,
+      history: snapshot.historyRaw,
+      updatedAt: serverTimestamp(),
+    });
+    return {
+      token,
+      ownerId: '',
+      total: snapshot.total,
+      date: snapshot.date,
+      streamLabel: snapshot.streamLabel,
+      bySub: snapshot.bySub,
+      topSubject: snapshot.topSubject,
+      topCount: snapshot.topCount,
+      history: snapshot.history,
+      createdAtMs: null,
+      updatedAtMs: Date.now(),
+    };
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteWidgetFeedInCloud(token: string): Promise<void> {
+  if (!isValidWidgetFeedToken(token)) return;
+  const path = `widgetFeeds/${token}`;
+  try {
+    await deleteDoc(doc(db, 'widgetFeeds', token));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export async function rotateWidgetFeedInCloud(
+  uid: string,
+  oldToken: string | null,
+  state: AppState,
+): Promise<WidgetFeedRecord> {
+  const nextFeed = await createWidgetFeedInCloud(uid, state);
+  if (oldToken && isValidWidgetFeedToken(oldToken) && oldToken !== nextFeed.token) {
+    await deleteWidgetFeedInCloud(oldToken).catch(() => {
+      // Old token cleanup best-effort; new token is already active
+    });
+  }
+  return nextFeed;
 }
 

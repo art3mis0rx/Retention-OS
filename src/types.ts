@@ -132,6 +132,20 @@ export interface DeveloperAnnouncementRecord {
   updatedAtMs: number | null;
 }
 
+export interface WidgetFeedRecord {
+  token: string;
+  ownerId: string;
+  total: number;
+  date: string;
+  streamLabel: string;
+  bySub: Partial<Record<Subject, number>>;
+  topSubject: Subject | '';
+  topCount: number;
+  history: Array<{ date: string; total: number }>;
+  createdAtMs: number | null;
+  updatedAtMs: number | null;
+}
+
 export type ThemeMode = 'light' | 'dark';
 export type UiStyle =
   | 'material-you'

@@ -108,6 +108,7 @@ import {
   deleteConceptInCloud,
   deleteMistakeInCloud,
   estimateLocalStateCloudBytes,
+  fetchMyWidgetFeed,
   formatStorageQuota,
   isDeveloperAccount,
   loadOrInitializeUserCloudState,
@@ -115,6 +116,7 @@ import {
   subscribeToStudentDeveloperAnnouncements,
   syncProfilePrefsInCloud,
   syncProfileStatsInCloud,
+  syncWidgetFeedInCloud,
   updateConceptScheduleInCloud,
   updateMistakeSeverityInCloud,
   upsertActivityLogInCloud,
@@ -177,6 +179,7 @@ export default function App() {
   const lastSyncedPrefsKeyRef = useRef<string>('');
   const cloudPausedRef = useRef(false);
   const lastQuotaToastAtRef = useRef(0);
+  const widgetFeedTokenRef = useRef<string | null>(null);
 
   const showToast = useCallback((msg: string) => {
     setToastMsg(msg);
@@ -288,10 +291,31 @@ export default function App() {
         setAccessRecord(null);
         setAccessLoading(false);
         cloudPausedRef.current = false;
+        widgetFeedTokenRef.current = null;
       }
     });
     return unsubscribe;
   }, []);
+
+  // Load user's read-only widget feed token once after cloud hydration (if enabled)
+  useEffect(() => {
+    if (!hasAppAccess || !googleUser?.uid || cloudHydratedUid !== googleUser.uid) {
+      return;
+    }
+    let cancelled = false;
+    void fetchMyWidgetFeed(googleUser.uid)
+      .then((feed) => {
+        if (!cancelled) {
+          widgetFeedTokenRef.current = feed?.token ?? null;
+        }
+      })
+      .catch(() => {
+        // Non-blocking: ignore transient lookup error
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasAppAccess, googleUser?.uid, cloudHydratedUid]);
 
   // Live single-doc listener for student join approval / instant block status
   useEffect(() => {
@@ -1307,10 +1331,14 @@ export default function App() {
     setState(nextState);
     runCloudWrite(
       async (user) => {
-        await Promise.all([
+        const tasks: Promise<unknown>[] = [
           upsertBacklogLogInCloud(user.uid, entry),
           syncProfileStatsInCloud(user.uid, nextState),
-        ]);
+        ];
+        if (widgetFeedTokenRef.current) {
+          tasks.push(syncWidgetFeedInCloud(widgetFeedTokenRef.current, nextState));
+        }
+        await Promise.all(tasks);
       },
       { projectedState: nextState },
     );
@@ -1361,10 +1389,14 @@ export default function App() {
     setState(nextState);
     runCloudWrite(
       async (user) => {
-        await Promise.all([
+        const tasks: Promise<unknown>[] = [
           upsertBacklogLogInCloud(user.uid, updatedEntry),
           syncProfileStatsInCloud(user.uid, nextState),
-        ]);
+        ];
+        if (widgetFeedTokenRef.current) {
+          tasks.push(syncWidgetFeedInCloud(widgetFeedTokenRef.current, nextState));
+        }
+        await Promise.all(tasks);
       },
       { projectedState: nextState },
     );
@@ -1381,10 +1413,14 @@ export default function App() {
         if (isStoragePaused) {
           await deleteBacklogLogInCloud(user.uid, date);
         } else {
-          await Promise.all([
+          const tasks: Promise<unknown>[] = [
             deleteBacklogLogInCloud(user.uid, date),
             syncProfileStatsInCloud(user.uid, nextState),
-          ]);
+          ];
+          if (widgetFeedTokenRef.current) {
+            tasks.push(syncWidgetFeedInCloud(widgetFeedTokenRef.current, nextState));
+          }
+          await Promise.all(tasks);
         }
       },
       { allowWhenOverQuota: true },
@@ -2059,6 +2095,9 @@ export default function App() {
                 isDevAdmin,
               }}
               onOpenDeveloper={() => navigate('developer')}
+              onWidgetTokenChange={(tok) => {
+                widgetFeedTokenRef.current = tok;
+              }}
               onToast={showToast}
             />
           ) : (

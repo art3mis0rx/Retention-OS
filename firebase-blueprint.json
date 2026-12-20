@@ -901,6 +901,102 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "WidgetFeed": {
+      "title": "WidgetFeed",
+      "description": "Capability-token-protected read-only backlog snapshot for external home-screen widgets (e.g., KWGT on Android). Contains zero PII.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning learner (stripped from the public API JSON response).",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "total": {
+          "type": "integer",
+          "description": "Latest total pending backlog count across subjects (0 to 9990)."
+        },
+        "date": {
+          "type": "string",
+          "description": "Date of latest backlog check-in (YYYY-MM-DD or empty string).",
+          "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+          "maxLength": 10
+        },
+        "streamLabel": {
+          "type": "string",
+          "description": "Short stream display label (no personal info).",
+          "maxLength": 60
+        },
+        "bySub": {
+          "type": "object",
+          "description": "Map of allowlisted Subject names to integer pending backlog counts (0 to 999)."
+        },
+        "topSubject": {
+          "type": "string",
+          "description": "Subject with the highest pending backlog count, or empty string.",
+          "enum": [
+            "",
+            "Physics",
+            "Physical Chem",
+            "Organic Chem",
+            "Inorganic Chem",
+            "Chemistry",
+            "Maths",
+            "Biology",
+            "Accountancy",
+            "Economics",
+            "Business Studies",
+            "Commercial Law",
+            "Applied Maths",
+            "History",
+            "Political Science",
+            "Geography",
+            "English",
+            "Quantitative Aptitude",
+            "Logical Reasoning",
+            "Verbal & English",
+            "General Awareness",
+            "Core Domain"
+          ],
+          "maxLength": 32
+        },
+        "topCount": {
+          "type": "integer",
+          "description": "Pending count for topSubject (0 to 999)."
+        },
+        "history": {
+          "type": "array",
+          "description": "Last 30 daily backlog snapshots encoded as compact 'YYYY-MM-DD:<total>' strings for graph widgets (max 30 items, zero PII).",
+          "items": {
+            "type": "string",
+            "minLength": 12,
+            "maxLength": 20
+          }
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the widget feed token was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the backlog snapshot was last updated."
+        }
+      },
+      "required": [
+        "ownerId",
+        "total",
+        "date",
+        "streamLabel",
+        "bySub",
+        "topSubject",
+        "topCount",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -919,6 +1015,10 @@
     "/developerAnnouncements/{announcementId}": {
       "schema": { "$ref": "#/entities/DeveloperAnnouncement" },
       "description": "Developer broadcast announcements (all or stream-targeted) and strictly private personal messages to individual students."
+    },
+    "/widgetFeeds/{feedToken}": {
+      "schema": { "$ref": "#/entities/WidgetFeed" },
+      "description": "Unguessable 192-bit token-keyed read-only backlog snapshot for Android/KWGT home-screen widgets (no PII, no public listing)."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
