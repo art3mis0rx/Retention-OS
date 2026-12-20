@@ -63,7 +63,8 @@ export function BacklogWidgetFeedCard({
   const [copiedKey, setCopiedKey] = useState<'url' | 'formula' | 'chart' | null>(null);
   const [chartTheme, setChartTheme] = useState<'dark' | 'light'>('dark');
   const [chartDays, setChartDays] = useState<14 | 30>(30);
-  const [endpointStatus, setEndpointStatus] = useState<'checking' | 'ok' | 'missing'>('checking');
+  const [endpointStatus, setEndpointStatus] = useState<'checking' | 'ok' | 'missing' | 'error'>('checking');
+  const [endpointCode, setEndpointCode] = useState<number | null>(null);
 
   const loadFeed = useCallback(async () => {
     if (!googleUser?.uid) {
@@ -124,26 +125,34 @@ export function BacklogWidgetFeedCard({
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
   }, [feed, chartTheme, chartDays]);
 
-  // Check whether the hosted /api/widget/backlog PNG endpoint is actually deployed
+  // Check whether the hosted /api/widget/backlog PNG endpoint is actually deployed and healthy
   useEffect(() => {
     if (!feed || isPreviewHost || !chartPngUrl) {
       setEndpointStatus('checking');
+      setEndpointCode(null);
       return;
     }
     let cancelled = false;
     setEndpointStatus('checking');
+    setEndpointCode(null);
     fetch(chartPngUrl, { method: 'GET' })
       .then((res) => {
         if (cancelled) return;
         const ctype = res.headers.get('content-type') || '';
+        setEndpointCode(res.status);
         if (res.ok && ctype.startsWith('image/')) {
           setEndpointStatus('ok');
-        } else {
+        } else if (res.status === 404) {
           setEndpointStatus('missing');
+        } else {
+          setEndpointStatus('error');
         }
       })
       .catch(() => {
-        if (!cancelled) setEndpointStatus('missing');
+        if (!cancelled) {
+          setEndpointCode(null);
+          setEndpointStatus('error');
+        }
       });
     return () => {
       cancelled = true;
@@ -386,7 +395,12 @@ export function BacklogWidgetFeedCard({
                 </div>
               ) : endpointStatus === 'missing' ? (
                 <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200 leading-relaxed">
-                  The preview above is live from your synced data, but the external KWGT endpoint (<span className="font-mono">/api/widget/...</span>) is not deployed on this host yet. Push and redeploy the latest code to Vercel so KWGT can load the PNG.
+                  The preview above is live from your synced data, but the external KWGT endpoint (<span className="font-mono">/api/widget/...</span>) is not deployed on this host yet (HTTP 404). Push and redeploy the latest code to Vercel so KWGT can load the PNG.
+                </div>
+              ) : endpointStatus === 'error' ? (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] font-medium text-amber-800 dark:text-amber-200 leading-relaxed">
+                  The preview above is live, but the external KWGT PNG endpoint returned{' '}
+                  <span className="font-mono font-bold">{endpointCode ? `HTTP ${endpointCode}` : 'a server error'}</span>. Redeploy the latest update to Vercel and refresh.
                 </div>
               ) : null}
               <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
