@@ -1,16 +1,82 @@
-import { useId } from 'react';
+import { useEffect, useId, useRef } from 'react';
+import katex from 'katex';
 import {
   DIAGRAM_COLORS,
   DIAGRAM_HEIGHT,
   DIAGRAM_WIDTH,
+  clipBoxByHalfPlane,
+  isLatexDiagramLabel,
   resolveDiagramStroke,
   resolveDiagramTint,
   type DiagramColor,
   type DiagramElement,
   type DiagramFill,
+  type EraseElement,
   type StampElement,
   type StampKey,
 } from '../utils/diagram';
+import { parseMathText } from '../utils/math';
+
+export function DiagramLatexSpan({
+  text,
+  color,
+  fontSize,
+}: {
+  text: string;
+  color: string;
+  fontSize: number;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const container = ref.current;
+    if (!container) return;
+    container.textContent = '';
+
+    const hasDelims = /\$|\\\(|\\\[|<math\b/.test(text);
+    const segments = hasDelims
+      ? parseMathText(text, false)
+      : [{ type: 'latex' as const, value: text.trim(), display: false }];
+
+    for (const seg of segments) {
+      if (seg.type === 'text') {
+        const span = document.createElement('span');
+        span.textContent = seg.value;
+        container.appendChild(span);
+      } else if (seg.type === 'latex') {
+        const span = document.createElement('span');
+        try {
+          katex.render(seg.value, span, {
+            displayMode: false,
+            output: 'html',
+            throwOnError: false,
+            strict: 'ignore',
+            trust: false,
+          });
+        } catch {
+          span.textContent = seg.value;
+        }
+        container.appendChild(span);
+      } else {
+        const span = document.createElement('span');
+        span.textContent = seg.value;
+        container.appendChild(span);
+      }
+    }
+  }, [text]);
+
+  return (
+    <div
+      ref={ref}
+      className="w-full h-full flex items-center justify-center whitespace-nowrap select-none pointer-events-none overflow-visible font-semibold"
+      style={{
+        color,
+        fontSize: `${fontSize}px`,
+        lineHeight: 1.15,
+      }}
+    />
+  );
+}
 
 interface StampGlyphProps {
   stampKey: StampKey;
@@ -833,6 +899,7 @@ export function DiagramSvg({
   const getArrowId = (color: DiagramColor) => `da_${uid}_${color}`;
 
   const renderElement = (el: DiagramElement) => {
+    if (el.t === 'e') return null;
     const stroke = resolveDiagramStroke(el.c, isDark);
     const isSelected = interactive && selectedId === el.id;
 
@@ -844,7 +911,29 @@ export function DiagramSvg({
           : stampEl.f === 'hatch'
             ? `url(#${getHatchId(stampEl.c)})`
             : resolveDiagramTint(stampEl.c, isDark);
-      const dash = stampEl.d === 1 ? '4 3' : undefined;
+      const dash = stampEl.d === 1 ? '4 3' : stampEl.d === 2 ? '1.4 3.4' : undefined;
+
+      let glyph: React.ReactNode = (
+        <StampGlyph
+          stampKey={stampEl.k}
+          w={stampEl.w}
+          h={stampEl.h}
+          stroke={stroke}
+          fill={resolvedFill}
+          strokeWidth={isSelected ? 2.1 : 1.8}
+          dash={dash}
+        />
+      );
+      if (stampEl.er && stampEl.er.length > 0) {
+        glyph = <g mask={`url(#dsm_${uid}_${stampEl.id})`}>{glyph}</g>;
+      }
+      if (stampEl.cp && stampEl.cp.length > 0) {
+        for (let ci = 0; ci < stampEl.cp.length; ci++) {
+          glyph = (
+            <g clipPath={`url(#dsc_${uid}_${stampEl.id}_${ci})`}>{glyph}</g>
+          );
+        }
+      }
 
       return (
         <g
@@ -863,21 +952,13 @@ export function DiagramSvg({
               fill="transparent"
             />
           )}
-          <StampGlyph
-            stampKey={stampEl.k}
-            w={stampEl.w}
-            h={stampEl.h}
-            stroke={stroke}
-            fill={resolvedFill}
-            strokeWidth={isSelected ? 2.1 : 1.8}
-            dash={dash}
-          />
+          {glyph}
         </g>
       );
     }
 
     if (el.t === 'l') {
-      const dash = el.d === 1 ? '4 3' : undefined;
+      const dash = el.d === 1 ? '4 3' : el.d === 2 ? '0.1 4.4' : undefined;
       const markerEnd = el.a === 1 || el.a === 2 ? `url(#${getArrowId(el.c)})` : undefined;
       const markerStart = el.a === 2 ? `url(#${getArrowId(el.c)})` : undefined;
       return (
@@ -918,7 +999,7 @@ export function DiagramSvg({
       for (let i = 0; i + 1 < el.p.length; i += 2) {
         pts.push(`${el.p[i]},${el.p[i + 1]}`);
       }
-      const dash = el.d === 1 ? '4 3' : undefined;
+      const dash = el.d === 1 ? '4 3' : el.d === 2 ? '0.1 4.4' : undefined;
       return (
         <g
           key={el.id}
@@ -948,7 +1029,46 @@ export function DiagramSvg({
       );
     }
 
-    // Text label element
+    // Text label element (supports raw LaTeX or $...$ via KaTeX)
+    const useLatex = isLatexDiagramLabel(el.s);
+    if (useLatex) {
+      const boxW = Math.max(220, el.s.length * el.sz * 0.9);
+      const boxH = Math.max(52, el.sz * 4.4);
+      const hitW = Math.max(48, Math.min(180, el.s.length * el.sz * 0.45));
+      const hitH = Math.max(30, el.sz * 2.5);
+      return (
+        <g
+          key={el.id}
+          transform={`translate(${el.x}, ${el.y})`}
+          onPointerDown={onElementPointerDown ? (e) => onElementPointerDown(el, e) : undefined}
+          className={interactive ? 'cursor-move' : undefined}
+        >
+          {interactive && (
+            <rect
+              x={-hitW / 2}
+              y={-hitH / 2}
+              width={hitW}
+              height={hitH}
+              rx={4}
+              fill={isSelected ? (isDark ? 'rgba(165,180,252,0.14)' : 'rgba(79,70,229,0.1)') : 'transparent'}
+              stroke={isSelected ? (isDark ? '#a5b4fc' : '#4f46e5') : 'none'}
+              strokeWidth={1}
+              strokeDasharray="3 2"
+            />
+          )}
+          <foreignObject
+            x={-boxW / 2}
+            y={-boxH / 2}
+            width={boxW}
+            height={boxH}
+            style={{ overflow: 'visible', pointerEvents: 'none' }}
+          >
+            <DiagramLatexSpan text={el.s} color={stroke} fontSize={el.sz} />
+          </foreignObject>
+        </g>
+      );
+    }
+
     return (
       <g
         key={el.id}
@@ -984,6 +1104,36 @@ export function DiagramSvg({
     );
   };
 
+  // Build ordered layers so each eraser stroke only cuts out elements drawn BEFORE it.
+  // That allows erasing one edge of a cube and then drawing a dotted line over the gap!
+  const layerMasks: Array<{ id: string; erasers: EraseElement[] }> = [];
+  const layerRuns: DiagramElement[][] = [[]];
+  for (const el of elements) {
+    if (el.t === 'e') {
+      const currentMask = layerMasks[layerMasks.length - 1];
+      if (layerRuns[layerRuns.length - 1].length === 0 && currentMask) {
+        currentMask.erasers.push(el);
+      } else {
+        layerMasks.push({ id: `dm_${uid}_${layerMasks.length}`, erasers: [el] });
+        layerRuns.push([]);
+      }
+    } else {
+      layerRuns[layerRuns.length - 1].push(el);
+    }
+  }
+
+  let content: React.ReactNode = layerRuns[0].map(renderElement);
+  for (let i = 0; i < layerMasks.length; i++) {
+    const maskId = layerMasks[i].id;
+    const nextRun = layerRuns[i + 1] || [];
+    content = (
+      <>
+        <g mask={`url(#${maskId})`}>{content}</g>
+        {nextRun.map(renderElement)}
+      </>
+    );
+  }
+
   const inner = (
     <>
       <defs>
@@ -1014,9 +1164,149 @@ export function DiagramSvg({
             </g>
           );
         })}
+
+        {/* Local-space clip paths & eraser masks welded to each cut stamp */}
+        {elements.map((el) => {
+          if (el.t !== 's') return null;
+          const halfExtent = Math.max(el.w, el.h) + 24;
+          return (
+            <g key={`sd_${el.id}`}>
+              {el.cp?.map((clip, ci) => {
+                const poly = clipBoxByHalfPlane(halfExtent, clip);
+                if (poly.length < 3) return null;
+                return (
+                  <clipPath key={`c_${ci}`} id={`dsc_${uid}_${el.id}_${ci}`}>
+                    <polygon points={poly.map(([px, py]) => `${px.toFixed(1)},${py.toFixed(1)}`).join(' ')} />
+                  </clipPath>
+                );
+              })}
+              {el.er?.map((cut, ei) => {
+                if (!cut.sh) return null;
+                const [cx, cy, hw, hh, deg] = cut.sh;
+                return (
+                  <mask
+                    key={`esh_${ei}`}
+                    id={`dssh_${uid}_${el.id}_${ei}`}
+                    maskUnits="userSpaceOnUse"
+                    x={-halfExtent}
+                    y={-halfExtent}
+                    width={halfExtent * 2}
+                    height={halfExtent * 2}
+                  >
+                    <rect x={-halfExtent} y={-halfExtent} width={halfExtent * 2} height={halfExtent * 2} fill="#ffffff" />
+                    <g transform={`translate(${cx}, ${cy}) rotate(${deg})`}>
+                      <rect x={-hw} y={-hh} width={hw * 2} height={hh * 2} rx={2.5} fill="#000000" />
+                    </g>
+                  </mask>
+                );
+              })}
+              {el.er && el.er.length > 0 && (
+                <mask
+                  id={`dsm_${uid}_${el.id}`}
+                  maskUnits="userSpaceOnUse"
+                  x={-halfExtent}
+                  y={-halfExtent}
+                  width={halfExtent * 2}
+                  height={halfExtent * 2}
+                >
+                  <rect x={-halfExtent} y={-halfExtent} width={halfExtent * 2} height={halfExtent * 2} fill="#ffffff" />
+                  {el.er.map((cut, ei) => {
+                    const pts: string[] = [];
+                    for (let i = 0; i + 1 < cut.p.length; i += 2) {
+                      pts.push(`${cut.p[i]},${cut.p[i + 1]}`);
+                    }
+                    const poly = (
+                      <polyline
+                        key={ei}
+                        points={pts.join(' ')}
+                        fill="none"
+                        stroke="#000000"
+                        strokeWidth={cut.sz}
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    );
+                    if (cut.sh) {
+                      return (
+                        <g key={ei} mask={`url(#dssh_${uid}_${el.id}_${ei})`}>
+                          {poly}
+                        </g>
+                      );
+                    }
+                    return poly;
+                  })}
+                </mask>
+              )}
+            </g>
+          );
+        })}
+
+        {layerMasks.map((mask) =>
+          mask.erasers.map((er) => {
+            if (!er.sh) return null;
+            const [cx, cy, hw, hh, deg] = er.sh;
+            const shieldId = `dsh_${uid}_${er.id}`;
+            return (
+              <mask
+                key={shieldId}
+                id={shieldId}
+                maskUnits="userSpaceOnUse"
+                x={-20}
+                y={-20}
+                width={width + 40}
+                height={height + 40}
+              >
+                <rect x={-20} y={-20} width={width + 40} height={height + 40} fill="#ffffff" />
+                <g transform={`translate(${cx}, ${cy}) rotate(${deg})`}>
+                  <rect x={-hw} y={-hh} width={hw * 2} height={hh * 2} rx={2.5} fill="#000000" />
+                </g>
+              </mask>
+            );
+          }),
+        )}
+
+        {layerMasks.map((mask) => (
+          <mask
+            key={mask.id}
+            id={mask.id}
+            maskUnits="userSpaceOnUse"
+            x={-20}
+            y={-20}
+            width={width + 40}
+            height={height + 40}
+          >
+            <rect x={-20} y={-20} width={width + 40} height={height + 40} fill="#ffffff" />
+            {mask.erasers.map((er) => {
+              const pts: string[] = [];
+              for (let i = 0; i + 1 < er.p.length; i += 2) {
+                pts.push(`${er.p[i]},${er.p[i + 1]}`);
+              }
+              const poly = (
+                <polyline
+                  key={er.id}
+                  points={pts.join(' ')}
+                  fill="none"
+                  stroke="#000000"
+                  strokeWidth={er.sz}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              );
+              if (er.sh) {
+                const shieldId = `dsh_${uid}_${er.id}`;
+                return (
+                  <g key={er.id} mask={`url(#${shieldId})`}>
+                    {poly}
+                  </g>
+                );
+              }
+              return poly;
+            })}
+          </mask>
+        ))}
       </defs>
 
-      {elements.map(renderElement)}
+      {content}
     </>
   );
 

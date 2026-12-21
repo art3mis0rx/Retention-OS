@@ -63,6 +63,16 @@ export type StampKey =
   | 'rect'
   | 'triangle';
 
+export type DiagramStrokeStyle = 0 | 1 | 2; // 0: solid, 1: dashed, 2: dotted
+
+export type StampClip = [number, number, number]; // local half-plane: keeps nx*lx + ny*ly <= d
+
+export interface StampErase {
+  p: number[]; // local-space flattened [lx0, ly0, ...] relative to stamp center & unrotated
+  sz: number; // diameter in local SVG units (4..40)
+  sh?: EraseShield; // optional local-space ruler shield [lcx, lcy, hw, hh, ldeg]
+}
+
 export interface StampElement {
   id: string;
   t: 's';
@@ -74,7 +84,9 @@ export interface StampElement {
   r: number; // rotation degrees
   c: DiagramColor;
   f: DiagramFill;
-  d: 0 | 1; // 1 = dashed
+  d: DiagramStrokeStyle;
+  cp?: StampClip[]; // local-space straight half-plane cuts (move/rotate with stamp)
+  er?: StampErase[]; // local-space freehand eraser cutouts (move/rotate with stamp)
 }
 
 export interface LineElement {
@@ -85,7 +97,7 @@ export interface LineElement {
   x2: number;
   y2: number;
   a: 0 | 1 | 2; // 0: line, 1: arrow end, 2: double arrow (dimension)
-  d: 0 | 1;
+  d: DiagramStrokeStyle;
   c: DiagramColor;
 }
 
@@ -94,7 +106,7 @@ export interface PathElement {
   t: 'p';
   p: number[]; // flattened [x0, y0, x1, y1, ...]
   c: DiagramColor;
-  d: 0 | 1;
+  d: DiagramStrokeStyle;
 }
 
 export interface TextElement {
@@ -107,16 +119,32 @@ export interface TextElement {
   c: DiagramColor;
 }
 
+export type EraseShield = [number, number, number, number, number]; // [cx, cy, halfW, halfH, angleDeg]
+
+export interface EraseElement {
+  id: string;
+  t: 'e';
+  p: number[]; // flattened [x0, y0, x1, y1, ...]
+  sz: number; // eraser diameter in SVG units (4..40)
+  sh?: EraseShield; // optional ruler shield protecting shapes underneath
+}
+
 export type DiagramElement =
   | StampElement
   | LineElement
   | PathElement
-  | TextElement;
+  | TextElement
+  | EraseElement;
+
+export const MIN_DIAGRAM_VIEW_HEIGHT = 80;
+export const DEFAULT_DIAGRAM_VIEW_HEIGHT = 124;
+export const MAX_DIAGRAM_VIEW_HEIGHT = 360;
 
 export interface DiagramDoc {
   v: 1;
   w: number;
   h: number;
+  vh?: number; // optional inline preview box height in px
   els: DiagramElement[];
 }
 
@@ -692,6 +720,27 @@ export function searchJeeStamps(
   });
 }
 
+export const MAX_LABEL_LENGTH = 96;
+
+export function isLatexDiagramLabel(raw: string): boolean {
+  const trimmed = raw.trim();
+  if (!trimmed) return false;
+  return /\\[a-zA-Z]{2,}|[_^]\{[^}]+\}|[_^][0-9a-zA-Z+-]+|\$|\\\(|\\\[/.test(trimmed);
+}
+
+export const QUICK_LATEX_SNIPPETS: { label: string; insert: string }[] = [
+  { label: 'a/b', insert: '\\frac{}{}' },
+  { label: '√x', insert: '\\sqrt{}' },
+  { label: 'x²', insert: '^{2}' },
+  { label: 'x₁', insert: '_{}' },
+  { label: 'v⃗', insert: '\\vec{F}' },
+  { label: 'π', insert: '\\pi' },
+  { label: 'θ', insert: '\\theta' },
+  { label: 'ω', insert: '\\omega' },
+  { label: 'Δ', insert: '\\Delta' },
+  { label: '∫', insert: '\\int' },
+];
+
 export const QUICK_LABEL_TOKENS = [
   'COM',
   'R',
@@ -827,17 +876,746 @@ export function simplifyFlatPoints(
   return out.flatMap(([x, y]) => [Math.round(x), Math.round(y)]);
 }
 
+function distToSegment(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): number {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq < 1e-6) return Math.hypot(px - x1, py - y1);
+  const t = clamp(((px - x1) * dx + (py - y1) * dy) / lenSq, 0, 1);
+  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+}
+
+function isPointCoveredByShield(px: number, py: number, sh: EraseShield): boolean {
+  const [cx, cy, hw, hh, deg] = sh;
+  const rad = (deg * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = px - cx;
+  const dy = py - cy;
+  const u = dx * cos + dy * sin;
+  const v = -dx * sin + dy * cos;
+  // Slightly expand the shield margin (+0.8px) so protected edges never falsely count as erased
+  return Math.abs(u) <= hw + 0.8 && Math.abs(v) <= hh + 0.8;
+}
+
+function isPointErasedBy(px: number, py: number, erasers: EraseElement[]): boolean {
+  for (const er of erasers) {
+    if (er.sh && isPointCoveredByShield(px, py, er.sh)) continue;
+    const radius = er.sz / 2 - 0.6;
+    if (radius <= 0) continue;
+    for (let i = 0; i + 1 < er.p.length; i += 2) {
+      const x1 = er.p[i];
+      const y1 = er.p[i + 1];
+      const x2 = i + 3 < er.p.length ? er.p[i + 2] : x1;
+      const y2 = i + 3 < er.p.length ? er.p[i + 3] : y1;
+      if (distToSegment(px, py, x1, y1, x2, y2) <= radius) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+interface Bounds {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+function boundsOverlap(a: Bounds, b: Bounds): boolean {
+  return a.minX <= b.maxX && a.maxX >= b.minX && a.minY <= b.maxY && a.maxY >= b.minY;
+}
+
+function getElementBounds(el: DiagramElement): Bounds {
+  if (el.t === 's') {
+    const rad = ((el.r || 0) * Math.PI) / 180;
+    const c = Math.abs(Math.cos(rad));
+    const s = Math.abs(Math.sin(rad));
+    const halfW = (el.w * c + el.h * s) / 2 + 4;
+    const halfH = (el.w * s + el.h * c) / 2 + 4;
+    return { minX: el.x - halfW, minY: el.y - halfH, maxX: el.x + halfW, maxY: el.y + halfH };
+  }
+  if (el.t === 'l') {
+    const pad = el.a !== 0 ? 10 : 4;
+    return {
+      minX: Math.min(el.x1, el.x2) - pad,
+      minY: Math.min(el.y1, el.y2) - pad,
+      maxX: Math.max(el.x1, el.x2) + pad,
+      maxY: Math.max(el.y1, el.y2) + pad,
+    };
+  }
+  if (el.t === 'p' || el.t === 'e') {
+    const pad = el.t === 'e' ? el.sz / 2 + 2 : 4;
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i + 1 < el.p.length; i += 2) {
+      if (el.p[i] < minX) minX = el.p[i];
+      if (el.p[i] > maxX) maxX = el.p[i];
+      if (el.p[i + 1] < minY) minY = el.p[i + 1];
+      if (el.p[i + 1] > maxY) maxY = el.p[i + 1];
+    }
+    if (!Number.isFinite(minX)) return { minX: 0, minY: 0, maxX: 0, maxY: 0 };
+    return { minX: minX - pad, minY: minY - pad, maxX: maxX + pad, maxY: maxY + pad };
+  }
+  const halfW = Math.max(18, el.s.length * el.sz * 0.45);
+  const halfH = Math.max(12, el.sz * 1.15);
+  return { minX: el.x - halfW, minY: el.y - halfH, maxX: el.x + halfW, maxY: el.y + halfH };
+}
+
+const CIRCULAR_STAMPS = new Set<StampKey>([
+  'hollow_sphere',
+  'solid_sphere',
+  'disc_wheel',
+  'ring_annulus',
+  'circle',
+  'concentric',
+  'charge_pos',
+  'charge_neg',
+  'com_dot',
+]);
+
+function getElementSamplePoints(el: Exclude<DiagramElement, EraseElement>): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+
+  if (el.t === 'l') {
+    const len = Math.hypot(el.x2 - el.x1, el.y2 - el.y1);
+    const steps = Math.max(8, Math.ceil(len / 4));
+    for (let i = 0; i <= steps; i++) {
+      const t = i / steps;
+      pts.push([el.x1 + (el.x2 - el.x1) * t, el.y1 + (el.y2 - el.y1) * t]);
+    }
+    return pts;
+  }
+
+  if (el.t === 'p') {
+    for (let i = 0; i + 3 < el.p.length; i += 2) {
+      const x1 = el.p[i];
+      const y1 = el.p[i + 1];
+      const x2 = el.p[i + 2];
+      const y2 = el.p[i + 3];
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      const steps = Math.max(2, Math.ceil(len / 4));
+      for (let s = 0; s <= steps; s++) {
+        const t = s / steps;
+        pts.push([x1 + (x2 - x1) * t, y1 + (y2 - y1) * t]);
+      }
+    }
+    if (pts.length === 0 && el.p.length >= 2) pts.push([el.p[0], el.p[1]]);
+    return pts;
+  }
+
+  if (el.t === 'x') {
+    const halfW = Math.max(12, el.s.length * el.sz * 0.34);
+    const halfH = Math.max(6, el.sz * 0.55);
+    for (let gx = -1; gx <= 1; gx++) {
+      for (let gy = -1; gy <= 1; gy++) {
+        pts.push([el.x + gx * halfW, el.y + gy * halfH]);
+      }
+    }
+    return pts;
+  }
+
+  // Stamp element transformed from local space around (0, 0)
+  const rad = ((el.r || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const pushLocal = (lx: number, ly: number) => {
+    pts.push([el.x + lx * cos - ly * sin, el.y + lx * sin + ly * cos]);
+  };
+
+  if (CIRCULAR_STAMPS.has(el.k)) {
+    const r = Math.max(4, Math.min(el.w, el.h) / 2 - 1);
+    const rimCount = 20;
+    for (let i = 0; i < rimCount; i++) {
+      const a = (Math.PI * 2 * i) / rimCount;
+      pushLocal(Math.cos(a) * r, Math.sin(a) * r);
+    }
+    if (el.k === 'hollow_sphere' || el.k === 'solid_sphere') {
+      for (let i = -3; i <= 3; i++) {
+        const lx = (i / 3) * r;
+        const ly = Math.sqrt(Math.max(0, 1 - (i / 3) ** 2)) * r * 0.28;
+        pushLocal(lx, ly);
+        pushLocal(lx, -ly);
+      }
+    }
+    if (el.f !== 'none') {
+      const ringCount = 3;
+      for (let ri = 1; ri <= ringCount; ri++) {
+        const rr = (ri / (ringCount + 1)) * r;
+        const n = Math.max(6, ri * 6);
+        for (let i = 0; i < n; i++) {
+          const a = (Math.PI * 2 * i) / n;
+          pushLocal(Math.cos(a) * rr, Math.sin(a) * rr);
+        }
+      }
+      pushLocal(0, 0);
+    } else if (el.k === 'ring_annulus' || el.k === 'concentric') {
+      const ir = r * 0.56;
+      for (let i = 0; i < 12; i++) {
+        const a = (Math.PI * 2 * i) / 12;
+        pushLocal(Math.cos(a) * ir, Math.sin(a) * ir);
+      }
+    } else if (el.k === 'com_dot' || el.k === 'charge_pos' || el.k === 'charge_neg') {
+      pushLocal(0, 0);
+    }
+    return pts;
+  }
+
+  // General stamp: sample 7x7 grid (tightly fits triangles, wedges, cylinders, cones, rods, lenses)
+  const hw = el.w / 2;
+  const hh = el.h / 2;
+  const stepsX = 6;
+  const stepsY = 6;
+  for (let ix = 0; ix <= stepsX; ix++) {
+    for (let iy = 0; iy <= stepsY; iy++) {
+      const lx = -hw + (ix / stepsX) * el.w;
+      const ly = -hh + (iy / stepsY) * el.h;
+      pushLocal(lx, ly);
+    }
+  }
+  return pts;
+}
+
+/**
+ * Automatically drops any shape/stroke/label that is completely erased by later
+ * eraser strokes, and drops any dead eraser stroke that no longer touches any
+ * remaining earlier element. Prevents erasing a sphere from INCREASING storage!
+ */
+export function pruneFullyErasedElements(doc: DiagramDoc): DiagramDoc {
+  if (!doc.els.some((el) => el.t === 'e')) return doc;
+
+  // Pass 1: Remove non-eraser elements that are 100% covered by later eraser strokes
+  let els = doc.els.filter((el, idx) => {
+    if (el.t === 'e') return true;
+    const laterErasers = doc.els
+      .slice(idx + 1)
+      .filter((other): other is EraseElement => other.t === 'e');
+    if (laterErasers.length === 0) return true;
+    const samples = getElementSamplePoints(el);
+    return !samples.every(([x, y]) => isPointErasedBy(x, y, laterErasers));
+  });
+
+  // Pass 2: Drop any eraser stroke that has no earlier element overlapping its bounds
+  els = els.filter((el, idx) => {
+    if (el.t !== 'e') return true;
+    const erBounds = getElementBounds(el);
+    for (let j = 0; j < idx; j++) {
+      const prev = els[j];
+      if (prev.t === 'e') continue;
+      if (boundsOverlap(erBounds, getElementBounds(prev))) return true;
+    }
+    return false;
+  });
+
+  if (els.length === doc.els.length) return doc;
+  return { ...doc, els };
+}
+
+/**
+ * Sutherland-Hodgman clip of a square [-halfExtent, halfExtent]^2 against a
+ * half-plane keeping points where nx * x + ny * y <= d.
+ */
+export function clipBoxByHalfPlane(
+  halfExtent: number,
+  clip: StampClip,
+): Array<[number, number]> {
+  const [nx, ny, d] = clip;
+  let poly: Array<[number, number]> = [
+    [-halfExtent, -halfExtent],
+    [halfExtent, -halfExtent],
+    [halfExtent, halfExtent],
+    [-halfExtent, halfExtent],
+  ];
+  const out: Array<[number, number]> = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i];
+    const b = poly[(i + 1) % poly.length];
+    const da = nx * a[0] + ny * a[1] - d;
+    const db = nx * b[0] + ny * b[1] - d;
+    const aIn = da <= 0;
+    const bIn = db <= 0;
+    if (aIn && bIn) {
+      out.push(b);
+    } else if (aIn && !bIn) {
+      const t = da / (da - db || 1e-6);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+    } else if (!aIn && bIn) {
+      const t = da / (da - db || 1e-6);
+      out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+      out.push(b);
+    }
+  }
+  return out;
+}
+
+function getLocalStampSamples(el: StampElement): Array<[number, number]> {
+  const pts: Array<[number, number]> = [];
+  if (CIRCULAR_STAMPS.has(el.k)) {
+    const r = Math.max(4, Math.min(el.w, el.h) / 2 - 1);
+    const rimCount = 20;
+    for (let i = 0; i < rimCount; i++) {
+      const a = (Math.PI * 2 * i) / rimCount;
+      pts.push([Math.cos(a) * r, Math.sin(a) * r]);
+    }
+    if (el.k === 'hollow_sphere' || el.k === 'solid_sphere') {
+      for (let i = -3; i <= 3; i++) {
+        const lx = (i / 3) * r;
+        const ly = Math.sqrt(Math.max(0, 1 - (i / 3) ** 2)) * r * 0.28;
+        pts.push([lx, ly], [lx, -ly]);
+      }
+    }
+    if (el.f !== 'none') {
+      for (let ri = 1; ri <= 3; ri++) {
+        const rr = (ri / 4) * r;
+        const n = Math.max(6, ri * 6);
+        for (let i = 0; i < n; i++) {
+          const a = (Math.PI * 2 * i) / n;
+          pts.push([Math.cos(a) * rr, Math.sin(a) * rr]);
+        }
+      }
+      pts.push([0, 0]);
+    } else if (el.k === 'ring_annulus' || el.k === 'concentric') {
+      const ir = r * 0.56;
+      for (let i = 0; i < 12; i++) {
+        const a = (Math.PI * 2 * i) / 12;
+        pts.push([Math.cos(a) * ir, Math.sin(a) * ir]);
+      }
+    } else if (el.k === 'com_dot' || el.k === 'charge_pos' || el.k === 'charge_neg') {
+      pts.push([0, 0]);
+    }
+    return pts;
+  }
+  const hw = el.w / 2;
+  const hh = el.h / 2;
+  for (let ix = 0; ix <= 6; ix++) {
+    for (let iy = 0; iy <= 6; iy++) {
+      pts.push([-hw + (ix / 6) * el.w, -hh + (iy / 6) * el.h]);
+    }
+  }
+  return pts;
+}
+
+function isLocalPointErasedByStampCutouts(
+  lx: number,
+  ly: number,
+  cp?: StampClip[],
+  er?: StampErase[],
+): boolean {
+  if (cp) {
+    for (const [nx, ny, d] of cp) {
+      if (nx * lx + ny * ly > d - 0.5) return true;
+    }
+  }
+  if (er) {
+    for (const cut of er) {
+      if (cut.sh && isPointCoveredByShield(lx, ly, cut.sh)) continue;
+      const radius = cut.sz / 2 - 0.5;
+      if (radius <= 0) continue;
+      for (let i = 0; i + 1 < cut.p.length; i += 2) {
+        const x1 = cut.p[i];
+        const y1 = cut.p[i + 1];
+        const x2 = i + 3 < cut.p.length ? cut.p[i + 2] : x1;
+        const y2 = i + 3 < cut.p.length ? cut.p[i + 3] : y1;
+        if (distToSegment(lx, ly, x1, y1, x2, y2) <= radius) return true;
+      }
+    }
+  }
+  return false;
+}
+
+function worldToLocalPoint(
+  wx: number,
+  wy: number,
+  el: StampElement,
+): [number, number] {
+  const rad = -((el.r || 0) * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = wx - el.x;
+  const dy = wy - el.y;
+  return [dx * cos - dy * sin, dx * sin + dy * cos];
+}
+
+function worldShieldToLocal(sh: EraseShield, el: StampElement): EraseShield {
+  const [lcx, lcy] = worldToLocalPoint(sh[0], sh[1], el);
+  return [
+    Math.round(lcx * 10) / 10,
+    Math.round(lcy * 10) / 10,
+    sh[2],
+    sh[3],
+    Math.round((sh[4] - (el.r || 0)) * 10) / 10,
+  ];
+}
+
+function worldHalfPlaneToLocal(
+  nxW: number,
+  nyW: number,
+  dW: number,
+  el: StampElement,
+): StampClip {
+  const rad = ((el.r || 0) * Math.PI) / 180;
+  const cosR = Math.cos(rad);
+  const sinR = Math.sin(rad);
+  const nxL = nxW * cosR + nyW * sinR;
+  const nyL = -nxW * sinR + nyW * cosR;
+  const dL = dW - (nxW * el.x + nyW * el.y);
+  return [
+    Math.round(nxL * 100) / 100,
+    Math.round(nyL * 100) / 100,
+    Math.round(dL * 10) / 10,
+  ];
+}
+
+function splitLineByEraser(
+  el: LineElement,
+  eraser: EraseElement,
+): LineElement[] {
+  const len = Math.hypot(el.x2 - el.x1, el.y2 - el.y1);
+  if (len < 1) return isPointErasedBy(el.x1, el.y1, [eraser]) ? [] : [el];
+
+  const steps = Math.max(12, Math.ceil(len / 1.5));
+  const kept: boolean[] = [];
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    const px = el.x1 + (el.x2 - el.x1) * t;
+    const py = el.y1 + (el.y2 - el.y1) * t;
+    kept.push(!isPointErasedBy(px, py, [eraser]));
+  }
+
+  const out: LineElement[] = [];
+  let startIdx: number | null = null;
+  for (let i = 0; i <= steps; i++) {
+    if (kept[i] && startIdx === null) {
+      startIdx = i;
+    } else if ((!kept[i] || i === steps) && startIdx !== null) {
+      const endIdx = kept[i] ? i : i - 1;
+      if (endIdx > startIdx) {
+        const t1 = startIdx / steps;
+        const t2 = endIdx / steps;
+        const x1 = Math.round((el.x1 + (el.x2 - el.x1) * t1) * 10) / 10;
+        const y1 = Math.round((el.y1 + (el.y2 - el.y1) * t1) * 10) / 10;
+        const x2 = Math.round((el.x1 + (el.x2 - el.x1) * t2) * 10) / 10;
+        const y2 = Math.round((el.y1 + (el.y2 - el.y1) * t2) * 10) / 10;
+        if (Math.hypot(x2 - x1, y2 - y1) >= 2.2) {
+          const keepStartArrow = el.a === 2 && t1 <= 0.04;
+          const keepEndArrow = (el.a === 1 || el.a === 2) && t2 >= 0.96;
+          const a: 0 | 1 | 2 =
+            keepStartArrow && keepEndArrow ? 2 : keepEndArrow ? 1 : 0;
+          out.push({
+            ...el,
+            id: out.length === 0 ? el.id : makeElementId(),
+            x1,
+            y1,
+            x2,
+            y2,
+            a,
+          });
+        }
+      }
+      startIdx = null;
+    }
+  }
+  return out;
+}
+
+function splitPathByEraser(
+  el: PathElement,
+  eraser: EraseElement,
+  simplifyOnSplit = true,
+): PathElement[] {
+  const dense: Array<[number, number]> = [];
+  for (let i = 0; i + 3 < el.p.length; i += 2) {
+    const x1 = el.p[i];
+    const y1 = el.p[i + 1];
+    const x2 = el.p[i + 2];
+    const y2 = el.p[i + 3];
+    const segLen = Math.hypot(x2 - x1, y2 - y1);
+    const steps = Math.max(1, Math.ceil(segLen / 2.4));
+    for (let s = 0; s < steps; s++) {
+      const t = s / steps;
+      dense.push([x1 + (x2 - x1) * t, y1 + (y2 - y1) * t]);
+    }
+  }
+  if (el.p.length >= 2) {
+    dense.push([el.p[el.p.length - 2], el.p[el.p.length - 1]]);
+  }
+  if (dense.length < 2) return [];
+
+  const runs: number[][] = [];
+  let current: number[] = [];
+  let hitAny = false;
+  for (let i = 0; i < dense.length; i++) {
+    const [px, py] = dense[i];
+    const erased = isPointErasedBy(px, py, [eraser]);
+    if (erased) {
+      hitAny = true;
+      if (current.length >= 4) runs.push(current);
+      current = [];
+    } else {
+      current.push(px, py);
+    }
+  }
+  if (current.length >= 4) runs.push(current);
+  if (!hitAny) return [el];
+
+  const out: PathElement[] = [];
+  for (const run of runs) {
+    const pts = simplifyOnSplit ? simplifyFlatPoints(run, 1.1, 48) : run.map((v) => Math.round(v));
+    if (pts.length < 4) continue;
+    let totalLen = 0;
+    for (let i = 0; i + 3 < pts.length; i += 2) {
+      totalLen += Math.hypot(pts[i + 2] - pts[i], pts[i + 3] - pts[i + 1]);
+    }
+    if (totalLen < 2.2) continue;
+    out.push({
+      ...el,
+      id: out.length === 0 ? el.id : makeElementId(),
+      p: pts,
+    });
+  }
+  return out;
+}
+
+/**
+ * Applies an eraser stroke DESTRUCTIVELY directly onto diagram elements:
+ * - Lines & freehand paths are geometrically trimmed/split (shrinking JSON size!)
+ * - Touched text labels are deleted
+ * - Stamps receive local-space cutouts or ultra-compact ruler half-plane clips
+ *   (so moving/rotating a half-erased sphere ALWAYS keeps the erased half gone!)
+ * - Fully erased elements vanish completely (0 bytes)
+ * - Never appends a global overlay EraseElement!
+ */
+export function applyEraserToDoc(
+  doc: DiagramDoc,
+  eraserWorldPts: number[],
+  eraserSize: number,
+  rulerShield?: EraseShield,
+  finalize = true,
+): DiagramDoc {
+  if (eraserWorldPts.length < 2) return doc;
+  const pts =
+    eraserWorldPts.length === 2
+      ? [eraserWorldPts[0], eraserWorldPts[1], eraserWorldPts[0], eraserWorldPts[1]]
+      : eraserWorldPts;
+  const eraser: EraseElement = {
+    id: '_er',
+    t: 'e',
+    p: pts,
+    sz: eraserSize,
+    ...(rulerShield ? { sh: rulerShield } : {}),
+  };
+  const erBounds = getElementBounds(eraser);
+  const nextEls: DiagramElement[] = [];
+  let changed = false;
+
+  for (const el of doc.els) {
+    if (el.t === 'e') {
+      // Keep any legacy mask element as-is (pruned at end if unused)
+      nextEls.push(el);
+      continue;
+    }
+
+    if (!boundsOverlap(erBounds, getElementBounds(el))) {
+      nextEls.push(el);
+      continue;
+    }
+
+    if (el.t === 'l') {
+      const pieces = splitLineByEraser(el, eraser);
+      if (pieces.length !== 1 || pieces[0] !== el) changed = true;
+      nextEls.push(...pieces);
+      continue;
+    }
+
+    if (el.t === 'p') {
+      const pieces = splitPathByEraser(el, eraser, finalize);
+      if (pieces.length !== 1 || pieces[0] !== el) changed = true;
+      nextEls.push(...pieces);
+      continue;
+    }
+
+    if (el.t === 'x') {
+      const samples = getElementSamplePoints(el);
+      let hits = 0;
+      for (const [sx, sy] of samples) {
+        if (isPointErasedBy(sx, sy, [eraser])) hits++;
+      }
+      if (hits >= Math.max(2, Math.ceil(samples.length * 0.35))) {
+        changed = true;
+        continue; // Delete text label cleanly
+      }
+      nextEls.push(el);
+      continue;
+    }
+
+    // Stamp element (sphere, block, cylinder, cone, lens, etc.)
+    const localSamples = getLocalStampSamples(el);
+    const rad = ((el.r || 0) * Math.PI) / 180;
+    const cosR = Math.cos(rad);
+    const sinR = Math.sin(rad);
+
+    // Check which un-erased local samples the new eraser stroke hits
+    let newlyHit = 0;
+    let remainingAfter = 0;
+    const hitWorldPts: Array<[number, number]> = [];
+    for (const [lx, ly] of localSamples) {
+      if (isLocalPointErasedByStampCutouts(lx, ly, el.cp, el.er)) continue;
+      const wx = el.x + lx * cosR - ly * sinR;
+      const wy = el.y + lx * sinR + ly * cosR;
+      if (isPointErasedBy(wx, wy, [eraser])) {
+        newlyHit++;
+        hitWorldPts.push([wx, wy]);
+      } else {
+        remainingAfter++;
+      }
+    }
+
+    if (newlyHit === 0) {
+      nextEls.push(el);
+      continue;
+    }
+
+    changed = true;
+    if (remainingAfter === 0) {
+      // Stamp is 100% erased — delete it completely (0 bytes!)
+      continue;
+    }
+
+    let nextCp = el.cp ? el.cp.map((c) => [...c] as StampClip) : undefined;
+    let nextEr = el.er
+      ? el.er.map((cut) => ({
+          p: cut.p.slice(),
+          sz: cut.sz,
+          ...(cut.sh ? { sh: [...cut.sh] as EraseShield } : {}),
+        }))
+      : undefined;
+
+    // If erasing WITH the ruler, check whether this cleanly slices off one side
+    // of the stamp → collapse to ONE ultra-compact ~14-byte local half-plane clip!
+    let collapsedToClip = false;
+    if (rulerShield && hitWorldPts.length > 0) {
+      const [rcx, rcy, , hh, deg] = rulerShield;
+      const rRad = (deg * Math.PI) / 180;
+      const vx = -Math.sin(rRad);
+      const vy = Math.cos(rRad);
+      let topSideTotal = 0;
+      let topSideHit = 0;
+      let botSideTotal = 0;
+      let botSideHit = 0;
+
+      for (const [lx, ly] of localSamples) {
+        if (isLocalPointErasedByStampCutouts(lx, ly, nextCp, nextEr)) continue;
+        const wx = el.x + lx * cosR - ly * sinR;
+        const wy = el.y + lx * sinR + ly * cosR;
+        const v = (wx - rcx) * vx + (wy - rcy) * vy;
+        const hit = isPointErasedBy(wx, wy, [eraser]);
+        if (v > hh) {
+          botSideTotal++;
+          if (hit) botSideHit++;
+        } else if (v < -hh) {
+          topSideTotal++;
+          if (hit) topSideHit++;
+        }
+      }
+
+      if (botSideHit > 0 && topSideHit === 0 && botSideTotal > 0 && botSideHit / botSideTotal >= 0.58) {
+        const dW = vx * rcx + vy * rcy + hh;
+        const clip = worldHalfPlaneToLocal(vx, vy, dW, el);
+        nextCp = [...(nextCp || []), clip].slice(-6);
+        collapsedToClip = true;
+      } else if (topSideHit > 0 && botSideHit === 0 && topSideTotal > 0 && topSideHit / topSideTotal >= 0.58) {
+        const dW = -vx * rcx - vy * rcy + hh;
+        const clip = worldHalfPlaneToLocal(-vx, -vy, dW, el);
+        nextCp = [...(nextCp || []), clip].slice(-6);
+        collapsedToClip = true;
+      }
+    }
+
+    if (collapsedToClip && nextCp) {
+      // Drop any local eraser strokes that are now completely cut off by the half-plane clip
+      if (nextEr) {
+        nextEr = nextEr.filter((cut) => {
+          for (let i = 0; i + 1 < cut.p.length; i += 2) {
+            const lx = cut.p[i];
+            const ly = cut.p[i + 1];
+            const inside = nextCp!.every(([nx, ny, d]) => nx * lx + ny * ly <= d + cut.sz / 2);
+            if (inside) return true;
+          }
+          return false;
+        });
+        if (nextEr.length === 0) nextEr = undefined;
+      }
+    } else {
+      // Attach compact local-space eraser cutout (moves/rotates WITH the stamp!)
+      const localPts: number[] = [];
+      for (let i = 0; i + 1 < pts.length; i += 2) {
+        const [lx, ly] = worldToLocalPoint(pts[i], pts[i + 1], el);
+        localPts.push(Math.round(lx * 10) / 10, Math.round(ly * 10) / 10);
+      }
+      const simplifiedLocal = finalize
+        ? simplifyFlatPoints(localPts, 2.0, 22)
+        : localPts;
+      if (simplifiedLocal.length >= 4) {
+        const localSh = rulerShield ? worldShieldToLocal(rulerShield, el) : undefined;
+        const cut: StampErase = {
+          p: simplifiedLocal,
+          sz: eraserSize,
+          ...(localSh ? { sh: localSh } : {}),
+        };
+        nextEr = [...(nextEr || []), cut].slice(-12);
+      }
+    }
+
+    // Re-check if stamp is now fully erased after applying clips/cutouts
+    const anyLeft = localSamples.some(
+      ([lx, ly]) => !isLocalPointErasedByStampCutouts(lx, ly, nextCp, nextEr),
+    );
+    if (!anyLeft) continue;
+
+    nextEls.push({
+      ...el,
+      ...(nextCp && nextCp.length > 0 ? { cp: nextCp } : { cp: undefined }),
+      ...(nextEr && nextEr.length > 0 ? { er: nextEr } : { er: undefined }),
+    });
+  }
+
+  if (!changed) return doc;
+  return pruneFullyErasedElements({ ...doc, els: nextEls });
+}
+
 export function simplifyDiagramDoc(doc: DiagramDoc): DiagramDoc {
-  return {
+  const simplified: DiagramDoc = {
     ...doc,
     els: doc.els.map((el) => {
-      if (el.t !== 'p') return el;
-      return {
-        ...el,
-        p: simplifyFlatPoints(el.p, 3.8, 22),
-      };
+      if (el.t === 'p' || el.t === 'e') {
+        return {
+          ...el,
+          p: simplifyFlatPoints(el.p, 3.8, 22),
+        };
+      }
+      if (el.t === 's' && el.er) {
+        return {
+          ...el,
+          er: el.er.map((cut) => ({
+            ...cut,
+            p: simplifyFlatPoints(cut.p, 3.2, 14),
+          })),
+        };
+      }
+      return el;
     }),
   };
+  return pruneFullyErasedElements(simplified);
 }
 
 const utf8Encoder = typeof TextEncoder !== 'undefined' ? new TextEncoder() : null;
@@ -865,7 +1643,33 @@ export function serializeDiagram(doc: DiagramDoc): string {
       if (Math.round(el.r) !== 0) out.r = Math.round(el.r) % 360;
       if (el.c !== 'ink') out.c = el.c;
       if (el.f !== 'none') out.f = el.f;
-      if (el.d === 1) out.d = 1;
+      if (el.d !== 0) out.d = el.d;
+      if (el.cp && el.cp.length > 0) {
+        out.cp = el.cp.slice(0, 6).map(([nx, ny, d]) => [
+          Math.round(nx * 100) / 100,
+          Math.round(ny * 100) / 100,
+          Math.round(d * 10) / 10,
+        ]);
+      }
+      if (el.er && el.er.length > 0) {
+        out.er = el.er.slice(0, 12).map((cut) => {
+          const item: Record<string, unknown> = {
+            p: cut.p.slice(0, MAX_PATH_POINTS).map((n) => Math.round(n)),
+          };
+          const sz = clamp(Math.round(cut.sz), 4, 40);
+          if (sz !== 12) item.sz = sz;
+          if (cut.sh && cut.sh.length === 5) {
+            item.sh = [
+              Math.round(cut.sh[0]),
+              Math.round(cut.sh[1]),
+              clamp(Math.round(cut.sh[2]), 1, DIAGRAM_WIDTH),
+              clamp(Math.round(cut.sh[3]), 1, DIAGRAM_HEIGHT),
+              Math.round(cut.sh[4]) % 360,
+            ];
+          }
+          return item;
+        });
+      }
       return out;
     }
     if (el.t === 'l') {
@@ -877,7 +1681,7 @@ export function serializeDiagram(doc: DiagramDoc): string {
         y2: Math.round(el.y2),
       };
       if (el.a !== 0) out.a = el.a;
-      if (el.d === 1) out.d = 1;
+      if (el.d !== 0) out.d = el.d;
       if (el.c !== 'ink') out.c = el.c;
       return out;
     }
@@ -887,22 +1691,52 @@ export function serializeDiagram(doc: DiagramDoc): string {
         p: el.p.slice(0, MAX_PATH_POINTS).map((n) => Math.round(n)),
       };
       if (el.c !== 'ink') out.c = el.c;
-      if (el.d === 1) out.d = 1;
+      if (el.d !== 0) out.d = el.d;
+      return out;
+    }
+    if (el.t === 'e') {
+      const out: Record<string, unknown> = {
+        t: 'e',
+        p: el.p.slice(0, MAX_PATH_POINTS).map((n) => Math.round(n)),
+      };
+      const sz = clamp(Math.round(el.sz), 4, 40);
+      if (sz !== 12) out.sz = sz;
+      if (el.sh && el.sh.length === 5) {
+        out.sh = [
+          Math.round(el.sh[0]),
+          Math.round(el.sh[1]),
+          clamp(Math.round(el.sh[2]), 1, DIAGRAM_WIDTH),
+          clamp(Math.round(el.sh[3]), 1, DIAGRAM_HEIGHT),
+          Math.round(el.sh[4]) % 360,
+        ];
+      }
       return out;
     }
     const out: Record<string, unknown> = {
       t: 'x',
       x: Math.round(el.x),
       y: Math.round(el.y),
-      s: el.s.slice(0, 48),
+      s: el.s.slice(0, MAX_LABEL_LENGTH),
     };
     if (el.sz !== 12) out.sz = clamp(Math.round(el.sz), 8, 28);
     if (el.c !== 'ink') out.c = el.c;
     return out;
   });
 
-  if (compactEls.length === 0) return '';
-  return JSON.stringify({ v: 1, w: DIAGRAM_WIDTH, h: DIAGRAM_HEIGHT, els: compactEls });
+  if (!doc.els.some((el) => el.t !== 'e') || compactEls.length === 0) return '';
+  const payload: Record<string, unknown> = {
+    v: 1,
+    w: DIAGRAM_WIDTH,
+    h: DIAGRAM_HEIGHT,
+    els: compactEls,
+  };
+  if (typeof doc.vh === 'number' && Number.isFinite(doc.vh)) {
+    const roundedVh = clamp(Math.round(doc.vh), MIN_DIAGRAM_VIEW_HEIGHT, MAX_DIAGRAM_VIEW_HEIGHT);
+    if (roundedVh !== DEFAULT_DIAGRAM_VIEW_HEIGHT) {
+      payload.vh = roundedVh;
+    }
+  }
+  return JSON.stringify(payload);
 }
 
 export function getDiagramByteSize(doc: DiagramDoc): number {
@@ -941,9 +1775,14 @@ export function parseDiagram(raw?: string | null): DiagramDoc | null {
       v?: unknown;
       w?: unknown;
       h?: unknown;
+      vh?: unknown;
       els?: unknown;
     };
     if (!parsed || parsed.v !== 1 || !Array.isArray(parsed.els)) return null;
+    const vh =
+      typeof parsed.vh === 'number' && Number.isFinite(parsed.vh)
+        ? clamp(Math.round(parsed.vh), MIN_DIAGRAM_VIEW_HEIGHT, MAX_DIAGRAM_VIEW_HEIGHT)
+        : undefined;
 
     const w = safeNum(parsed.w, DIAGRAM_WIDTH, 120, 800);
     const h = safeNum(parsed.h, DIAGRAM_HEIGHT, 80, 500);
@@ -954,6 +1793,57 @@ export function parseDiagram(raw?: string | null): DiagramDoc | null {
       const el = rawEl as Record<string, unknown>;
 
       if (el.t === 's' && typeof el.k === 'string' && STAMP_MAP.has(el.k as StampKey)) {
+        let cp: StampClip[] | undefined;
+        if (Array.isArray(el.cp)) {
+          const validClips: StampClip[] = [];
+          for (const c of el.cp.slice(0, 6)) {
+            if (Array.isArray(c) && c.length === 3) {
+              const nx = Number(c[0]);
+              const ny = Number(c[1]);
+              const d = Number(c[2]);
+              if (Number.isFinite(nx) && Number.isFinite(ny) && Number.isFinite(d)) {
+                validClips.push([
+                  clamp(Math.round(nx * 100) / 100, -1, 1),
+                  clamp(Math.round(ny * 100) / 100, -1, 1),
+                  clamp(Math.round(d * 10) / 10, -w * 2, w * 2),
+                ]);
+              }
+            }
+          }
+          if (validClips.length > 0) cp = validClips;
+        }
+        let er: StampErase[] | undefined;
+        if (Array.isArray(el.er)) {
+          const validEr: StampErase[] = [];
+          for (const rawCut of el.er.slice(0, 12)) {
+            if (!rawCut || typeof rawCut !== 'object') continue;
+            const cut = rawCut as Record<string, unknown>;
+            if (!Array.isArray(cut.p)) continue;
+            const pts: number[] = [];
+            for (let i = 0; i + 1 < Math.min(cut.p.length, MAX_PATH_POINTS); i += 2) {
+              pts.push(safeNum(cut.p[i], 0, -w * 2, w * 2));
+              pts.push(safeNum(cut.p[i + 1], 0, -h * 2, h * 2));
+            }
+            if (pts.length >= 4) {
+              let sh: EraseShield | undefined;
+              if (Array.isArray(cut.sh) && cut.sh.length === 5) {
+                sh = [
+                  safeNum(cut.sh[0], 0, -w * 2, w * 2),
+                  safeNum(cut.sh[1], 0, -h * 2, h * 2),
+                  safeNum(cut.sh[2], 120, 1, w),
+                  safeNum(cut.sh[3], 13, 1, h),
+                  safeNum(cut.sh[4], 0, -360, 360),
+                ];
+              }
+              validEr.push({
+                p: pts,
+                sz: safeNum(cut.sz, 12, 4, 40),
+                ...(sh ? { sh } : {}),
+              });
+            }
+          }
+          if (validEr.length > 0) er = validEr;
+        }
         els.push({
           id: makeElementId(),
           t: 's',
@@ -965,7 +1855,9 @@ export function parseDiagram(raw?: string | null): DiagramDoc | null {
           r: safeNum(el.r, 0, -360, 360),
           c: safeColor(el.c),
           f: safeFill(el.f),
-          d: el.d === 1 ? 1 : 0,
+          d: el.d === 1 ? 1 : el.d === 2 ? 2 : 0,
+          ...(cp ? { cp } : {}),
+          ...(er ? { er } : {}),
         });
       } else if (el.t === 'l') {
         els.push({
@@ -976,7 +1868,7 @@ export function parseDiagram(raw?: string | null): DiagramDoc | null {
           x2: safeNum(el.x2, 160, -w, w * 2),
           y2: safeNum(el.y2, h / 2, -h, h * 2),
           a: el.a === 1 ? 1 : el.a === 2 ? 2 : 0,
-          d: el.d === 1 ? 1 : 0,
+          d: el.d === 1 ? 1 : el.d === 2 ? 2 : 0,
           c: safeColor(el.c),
         });
       } else if (el.t === 'p' && Array.isArray(el.p)) {
@@ -991,7 +1883,32 @@ export function parseDiagram(raw?: string | null): DiagramDoc | null {
             t: 'p',
             p: pts,
             c: safeColor(el.c),
-            d: el.d === 1 ? 1 : 0,
+            d: el.d === 1 ? 1 : el.d === 2 ? 2 : 0,
+          });
+        }
+      } else if (el.t === 'e' && Array.isArray(el.p)) {
+        const pts: number[] = [];
+        for (let i = 0; i + 1 < Math.min(el.p.length, MAX_PATH_POINTS); i += 2) {
+          pts.push(safeNum(el.p[i], 0, -w, w * 2));
+          pts.push(safeNum(el.p[i + 1], 0, -h, h * 2));
+        }
+        if (pts.length >= 4) {
+          let sh: EraseShield | undefined;
+          if (Array.isArray(el.sh) && el.sh.length === 5) {
+            sh = [
+              safeNum(el.sh[0], w / 2, -w, w * 2),
+              safeNum(el.sh[1], h / 2, -h, h * 2),
+              safeNum(el.sh[2], 120, 1, w),
+              safeNum(el.sh[3], 13, 1, h),
+              safeNum(el.sh[4], 0, -360, 360),
+            ];
+          }
+          els.push({
+            id: makeElementId(),
+            t: 'e',
+            p: pts,
+            sz: safeNum(el.sz, 12, 4, 40),
+            ...(sh ? { sh } : {}),
           });
         }
       } else if (el.t === 'x' && typeof el.s === 'string' && el.s.trim()) {
@@ -1000,14 +1917,14 @@ export function parseDiagram(raw?: string | null): DiagramDoc | null {
           t: 'x',
           x: safeNum(el.x, w / 2, -w, w * 2),
           y: safeNum(el.y, h / 2, -h, h * 2),
-          s: el.s.slice(0, 48),
+          s: el.s.slice(0, MAX_LABEL_LENGTH),
           sz: safeNum(el.sz, 12, 8, 28),
           c: safeColor(el.c),
         });
       }
     }
 
-    return { v: 1, w, h, els };
+    return vh !== undefined ? { v: 1, w, h, vh, els } : { v: 1, w, h, els };
   } catch {
     return null;
   }

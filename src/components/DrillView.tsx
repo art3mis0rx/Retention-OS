@@ -381,6 +381,11 @@ export function DrillView({
                                   const live = concepts.find((c) => c.id === item.x.id) || item.x;
                                   setEditingDiagramConcept(live);
                                 }}
+                                onResize={
+                                  onUpdateConceptDiagram
+                                    ? (serialized) => onUpdateConceptDiagram(item.x.id, serialized)
+                                    : undefined
+                                }
                               />
                             )}
                             {item.x.h && (

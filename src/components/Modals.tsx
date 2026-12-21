@@ -306,6 +306,7 @@ export function CaptureConceptModal({
                 label="JEE vector diagram"
                 canEdit={canUseDiagrams}
                 onEdit={() => setDiagramEditorOpen(true)}
+                onResize={(serialized) => setDiagram(serialized)}
               />
               <div className="flex justify-end">
                 <button

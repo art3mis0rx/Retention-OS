@@ -187,6 +187,11 @@ export function ReviewSessionView({
                 isDark={isDark}
                 canEdit={canEditDiagrams && Boolean(onUpdateConceptDiagram)}
                 onEdit={() => setEditingDiagram(true)}
+                onResize={
+                  onUpdateConceptDiagram
+                    ? (serialized) => onUpdateConceptDiagram(currentConcept.id, serialized)
+                    : undefined
+                }
               />
             )}
 

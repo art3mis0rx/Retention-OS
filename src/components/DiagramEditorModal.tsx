@@ -2,14 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Copy,
+  Eraser,
   Grid,
+  Hand,
   Minus,
+  MoreHorizontal,
   MousePointer2,
   MoveHorizontal,
   PenTool,
   Plus,
   Redo2,
   RotateCw,
+  Ruler,
   Search,
   Shapes,
   Sparkles,
@@ -25,14 +29,19 @@ import {
   DIAGRAM_WIDTH,
   MAX_DIAGRAM_BYTES,
   MAX_DIAGRAM_ELEMENTS,
+  MAX_LABEL_LENGTH,
   QUICK_LABEL_TOKENS,
+  QUICK_LATEX_SNIPPETS,
   STAMP_CATEGORIES,
+  applyEraserToDoc,
   clamp,
   createEmptyDiagramDoc,
   formatKb,
   getStampDefinition,
+  isLatexDiagramLabel,
   makeElementId,
   parseDiagram,
+  pruneFullyErasedElements,
   searchJeeStamps,
   serializeDiagram,
   simplifyDiagramDoc,
@@ -43,17 +52,19 @@ import {
   type DiagramDoc,
   type DiagramElement,
   type DiagramFill,
+  type DiagramStrokeStyle,
+  type EraseShield,
   type LineElement,
   type PathElement,
   type StampCategory,
+  type StampClip,
   type StampDefinition,
   type StampElement,
-  type StampKey,
   type TextElement,
 } from '../utils/diagram';
-import { DiagramSvg, StampThumbnail } from './DiagramRenderer';
+import { DiagramLatexSpan, DiagramSvg, StampThumbnail } from './DiagramRenderer';
 
-type ToolMode = 'select' | 'line' | 'arrow' | 'dim' | 'pen' | 'text';
+type ToolMode = 'select' | 'line' | 'dotted' | 'arrow' | 'dim' | 'pen' | 'eraser' | 'text';
 
 type DragState =
   | {
@@ -90,14 +101,104 @@ type DragState =
       id: string;
       x1: number;
       y1: number;
+      lastX2: number;
+      lastY2: number;
+      rulerEdge?: -1 | 1;
       snapshot: DiagramDoc;
     }
   | {
       kind: 'new-pen';
       id: string;
       points: number[];
+      rulerEdge?: -1 | 1;
       snapshot: DiagramDoc;
+    }
+  | {
+      kind: 'new-erase';
+      points: number[];
+      sz: number;
+      sh?: EraseShield;
+      snapshot: DiagramDoc;
+    }
+  | {
+      kind: 'ruler-move';
+      startX: number;
+      startY: number;
+      originCx: number;
+      originCy: number;
+    }
+  | {
+      kind: 'ruler-rotate';
+      cx: number;
+      cy: number;
+      startAngle: number;
+      startPointerAngle: number;
     };
+
+interface RulerState {
+  cx: number;
+  cy: number;
+  angle: number; // normalized to (-90, 90]
+}
+
+const RULER_HALF_LEN = 120;
+const RULER_HALF_THICK = 13;
+const RULER_PRESET_ANGLES = [0, 30, 45, 60, 90] as const;
+
+function normalizeRulerAngle(deg: number): number {
+  let a = ((deg % 180) + 180) % 180;
+  if (a > 90) a -= 180;
+  return Math.round(a);
+}
+
+function projectToRulerEdge(
+  pt: { x: number; y: number },
+  r: RulerState,
+  threshold: number,
+): { x: number; y: number; edge: -1 | 1 } | null {
+  const rad = (r.angle * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = pt.x - r.cx;
+  const dy = pt.y - r.cy;
+  const u = dx * cos + dy * sin;
+  const v = -dx * sin + dy * cos;
+  if (Math.abs(u) > RULER_HALF_LEN + threshold) return null;
+  const clampedU = clamp(u, -RULER_HALF_LEN, RULER_HALF_LEN);
+  const dTop = Math.abs(v + RULER_HALF_THICK);
+  const dBot = Math.abs(v - RULER_HALF_THICK);
+  const edge: -1 | 1 = dTop <= dBot ? -1 : 1;
+  if (Math.min(dTop, dBot) > threshold) return null;
+  const edgeV = edge * RULER_HALF_THICK;
+  return {
+    x: clamp(r.cx + clampedU * cos - edgeV * sin, 0, DIAGRAM_WIDTH),
+    y: clamp(r.cy + clampedU * sin + edgeV * cos, 0, DIAGRAM_HEIGHT),
+    edge,
+  };
+}
+
+function projectAlongRulerEdge(
+  pt: { x: number; y: number },
+  r: RulerState,
+  edge: -1 | 1,
+  snapAlong: boolean,
+): { x: number; y: number } {
+  const rad = (r.angle * Math.PI) / 180;
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const dx = pt.x - r.cx;
+  const dy = pt.y - r.cy;
+  let u = dx * cos + dy * sin;
+  if (snapAlong) {
+    u = Math.round(u / 6) * 6;
+  }
+  const clampedU = clamp(u, -RULER_HALF_LEN, RULER_HALF_LEN);
+  const edgeV = edge * RULER_HALF_THICK;
+  return {
+    x: clamp(r.cx + clampedU * cos - edgeV * sin, 0, DIAGRAM_WIDTH),
+    y: clamp(r.cy + clampedU * sin + edgeV * cos, 0, DIAGRAM_HEIGHT),
+  };
+}
 
 interface DiagramEditorModalProps {
   initialDiagram?: string;
@@ -113,7 +214,28 @@ function cloneDoc(doc: DiagramDoc): DiagramDoc {
     v: 1,
     w: doc.w,
     h: doc.h,
-    els: doc.els.map((el) => (el.t === 'p' ? { ...el, p: el.p.slice() } : { ...el })),
+    ...(doc.vh !== undefined ? { vh: doc.vh } : {}),
+    els: doc.els.map((el) =>
+      el.t === 'p'
+        ? { ...el, p: el.p.slice() }
+        : el.t === 'e'
+          ? { ...el, p: el.p.slice(), ...(el.sh ? { sh: [...el.sh] as EraseShield } : {}) }
+          : el.t === 's'
+            ? {
+                ...el,
+                ...(el.cp ? { cp: el.cp.map((c) => [...c] as StampClip) } : {}),
+                ...(el.er
+                  ? {
+                      er: el.er.map((cut) => ({
+                        p: cut.p.slice(),
+                        sz: cut.sz,
+                        ...(cut.sh ? { sh: [...cut.sh] as EraseShield } : {}),
+                      })),
+                    }
+                  : {}),
+              }
+            : { ...el },
+    ),
   };
 }
 
@@ -131,7 +253,9 @@ export function DiagramEditorModal({
 
   const [tool, setTool] = useState<ToolMode>('select');
   const [activeColor, setActiveColor] = useState<DiagramColor>('ink');
-  const [dashedMode, setDashedMode] = useState<0 | 1>(0);
+  const [dashedMode] = useState<DiagramStrokeStyle>(0);
+  const [eraserSize, setEraserSize] = useState<6 | 12 | 22>(12);
+  const [eraserCursor, setEraserCursor] = useState<{ x: number; y: number } | null>(null);
   const [snapEnabled, setSnapEnabled] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
@@ -148,8 +272,66 @@ export function DiagramEditorModal({
     y: DIAGRAM_HEIGHT / 2,
   });
 
+  // Precision zoom & pan state (1.0 = 100%, up to 4.0 = 400%)
+  const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [panMode, setPanMode] = useState(false);
+
+  // Interactive drafting ruler (editor-only aid, never saved to cloud JSON)
+  const [rulerOpen, setRulerOpen] = useState(false);
+  const [ruler, setRuler] = useState<RulerState>({
+    cx: DIAGRAM_WIDTH / 2,
+    cy: DIAGRAM_HEIGHT / 2 + 12,
+    angle: 0,
+  });
+  const [activeRulerEdge, setActiveRulerEdge] = useState<-1 | 1 | null>(null);
+
+  const stageRef = useRef<HTMLElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const dragRef = useRef<DragState | null>(null);
+  const activeDrawPointerIdRef = useRef<number | null>(null);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const panDragRef = useRef<{
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+  } | null>(null);
+  const pinchRef = useRef<{
+    startDist: number;
+    startZoom: number;
+    startMidX: number;
+    startMidY: number;
+    originPanX: number;
+    originPanY: number;
+  } | null>(null);
+
+  const clampPan = useCallback((x: number, y: number, z: number): { x: number; y: number } => {
+    if (z <= 1) return { x: 0, y: 0 };
+    const stage = stageRef.current;
+    const maxPanX = Math.max(180, ((stage?.clientWidth || 380) * (z - 1)) * 0.65);
+    const maxPanY = Math.max(120, ((stage?.clientHeight || 260) * (z - 1)) * 0.65);
+    return {
+      x: clamp(x, -maxPanX, maxPanX),
+      y: clamp(y, -maxPanY, maxPanY),
+    };
+  }, []);
+
+  const applyZoom = useCallback(
+    (nextZoom: number) => {
+      const clampedZ = Math.round(clamp(nextZoom, 1, 4) * 100) / 100;
+      setZoom(clampedZ);
+      setPan((prev) => clampPan(prev.x, prev.y, clampedZ));
+      if (clampedZ <= 1) setPanMode(false);
+    },
+    [clampPan],
+  );
+
+  const resetZoom = useCallback(() => {
+    setZoom(1);
+    setPan({ x: 0, y: 0 });
+    setPanMode(false);
+  }, []);
 
   const selectedEl = useMemo(
     () => doc.els.find((el) => el.id === selectedId) || null,
@@ -160,7 +342,10 @@ export function DiagramEditorModal({
   const byteSize = useMemo(() => utf8Bytes(serialized), [serialized]);
   const isOverLimit = byteSize > MAX_DIAGRAM_BYTES;
   const isNearLimit = !isOverLimit && byteSize > MAX_DIAGRAM_BYTES * 0.78;
-  const hasPenPaths = useMemo(() => doc.els.some((el) => el.t === 'p'), [doc.els]);
+  const hasPenPaths = useMemo(
+    () => doc.els.some((el) => el.t === 'p' || el.t === 'e'),
+    [doc.els],
+  );
 
   const filteredStamps = useMemo(
     () => searchJeeStamps(shapeQuery, shapeCategory),
@@ -197,26 +382,22 @@ export function DiagramEditorModal({
   }, []);
 
   const handleUndo = useCallback(() => {
-    setHistory((prev) => {
-      if (prev.length === 0) return prev;
-      const last = prev[prev.length - 1];
-      setFuture((f) => [cloneDoc(doc), ...f.slice(0, 39)]);
-      setDoc(cloneDoc(last));
-      setSelectedId(null);
-      return prev.slice(0, -1);
-    });
-  }, [doc]);
+    if (history.length === 0) return;
+    const last = history[history.length - 1];
+    setHistory((prev) => prev.slice(0, -1));
+    setFuture((prev) => [cloneDoc(doc), ...prev.slice(0, 39)]);
+    setDoc(cloneDoc(last));
+    setSelectedId(null);
+  }, [doc, history]);
 
   const handleRedo = useCallback(() => {
-    setFuture((prev) => {
-      if (prev.length === 0) return prev;
-      const next = prev[0];
-      setHistory((h) => [...h.slice(-39), cloneDoc(doc)]);
-      setDoc(cloneDoc(next));
-      setSelectedId(null);
-      return prev.slice(1);
-    });
-  }, [doc]);
+    if (future.length === 0) return;
+    const next = future[0];
+    setFuture((prev) => prev.slice(1));
+    setHistory((prev) => [...prev.slice(-39), cloneDoc(doc)]);
+    setDoc(cloneDoc(next));
+    setSelectedId(null);
+  }, [doc, future]);
 
   const toCanvasPoint = useCallback((clientX: number, clientY: number): { x: number; y: number } => {
     const svg = svgRef.current;
@@ -260,16 +441,8 @@ export function DiagramEditorModal({
     [doc, dashedMode, onToast, pushHistory, snapEnabled],
   );
 
-  const addQuickStampByKey = useCallback(
-    (key: StampKey) => {
-      const def = getStampDefinition(key);
-      if (def) addStamp(def);
-    },
-    [addStamp],
-  );
-
   const commitTextLabel = () => {
-    const trimmed = textDraft.trim().slice(0, 48);
+    const trimmed = textDraft.trim().slice(0, MAX_LABEL_LENGTH);
     if (!trimmed) {
       setTextModalOpen(false);
       return;
@@ -308,15 +481,17 @@ export function DiagramEditorModal({
   const deleteSelected = () => {
     if (!selectedId) return;
     pushHistory(doc);
-    setDoc((prev) => ({
-      ...prev,
-      els: prev.els.filter((el) => el.id !== selectedId),
-    }));
+    setDoc((prev) =>
+      pruneFullyErasedElements({
+        ...prev,
+        els: prev.els.filter((el) => el.id !== selectedId),
+      }),
+    );
     setSelectedId(null);
   };
 
   const duplicateSelected = () => {
-    if (!selectedEl || doc.els.length >= MAX_DIAGRAM_ELEMENTS) return;
+    if (!selectedEl || selectedEl.t === 'e' || doc.els.length >= MAX_DIAGRAM_ELEMENTS) return;
     pushHistory(doc);
     let copy: DiagramElement;
     if (selectedEl.t === 's') {
@@ -325,6 +500,16 @@ export function DiagramEditorModal({
         id: makeElementId(),
         x: clamp(selectedEl.x + 14, 16, DIAGRAM_WIDTH - 16),
         y: clamp(selectedEl.y + 12, 16, DIAGRAM_HEIGHT - 16),
+        ...(selectedEl.cp ? { cp: selectedEl.cp.map((c) => [...c] as StampClip) } : {}),
+        ...(selectedEl.er
+          ? {
+              er: selectedEl.er.map((cut) => ({
+                p: cut.p.slice(),
+                sz: cut.sz,
+                ...(cut.sh ? { sh: [...cut.sh] as EraseShield } : {}),
+              })),
+            }
+          : {}),
       };
     } else if (selectedEl.t === 'l') {
       copy = {
@@ -371,8 +556,12 @@ export function DiagramEditorModal({
   };
 
   const handleElementPointerDown = (el: DiagramElement, e: React.PointerEvent<SVGGElement>) => {
-    if (tool !== 'select') return;
+    if (panMode || e.button !== 0 || activePointersRef.current.size >= 2) return;
+    if (activeDrawPointerIdRef.current !== null) return;
+    if (tool !== 'select' || el.t === 'e') return;
     e.stopPropagation();
+    e.preventDefault();
+    activeDrawPointerIdRef.current = e.pointerId;
     svgRef.current?.setPointerCapture?.(e.pointerId);
     const pt = toCanvasPoint(e.clientX, e.clientY);
     setSelectedId(el.id);
@@ -386,7 +575,97 @@ export function DiagramEditorModal({
     };
   };
 
+  const handleStagePointerDownCapture = (e: React.PointerEvent<HTMLElement>) => {
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+
+    // Two-finger pinch-to-zoom / pan anywhere on stage (even starting on a shape/handle)
+    if (activePointersRef.current.size === 2) {
+      const activeDrag = dragRef.current;
+      if (activeDrag) {
+        if (activeDrag.kind !== 'ruler-move' && activeDrag.kind !== 'ruler-rotate') {
+          setDoc(activeDrag.snapshot);
+        }
+        setActiveRulerEdge(null);
+        dragRef.current = null;
+      }
+      activeDrawPointerIdRef.current = null;
+      panDragRef.current = null;
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      pinchRef.current = {
+        startDist: Math.max(10, dist),
+        startZoom: zoom,
+        startMidX: (pts[0].x + pts[1].x) / 2,
+        startMidY: (pts[0].y + pts[1].y) / 2,
+        originPanX: pan.x,
+        originPanY: pan.y,
+      };
+    }
+  };
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLElement>) => {
+    if (activePointersRef.current.size >= 2) return;
+    // Single-finger / mouse pan when Pan mode is active or middle button pressed
+    if (panMode || e.button === 1) {
+      e.preventDefault();
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      panDragRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        originX: pan.x,
+        originY: pan.y,
+      };
+    }
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (pinchRef.current && activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const midX = (pts[0].x + pts[1].x) / 2;
+      const midY = (pts[0].y + pts[1].y) / 2;
+      const nextZoom = clamp(pinchRef.current.startZoom * (dist / pinchRef.current.startDist), 1, 4);
+      const dx = midX - pinchRef.current.startMidX;
+      const dy = midY - pinchRef.current.startMidY;
+      setZoom(Math.round(nextZoom * 100) / 100);
+      setPan(clampPan(pinchRef.current.originPanX + dx, pinchRef.current.originPanY + dy, nextZoom));
+      return;
+    }
+
+    if (panDragRef.current) {
+      const dx = e.clientX - panDragRef.current.startX;
+      const dy = e.clientY - panDragRef.current.startY;
+      setPan(clampPan(panDragRef.current.originX + dx, panDragRef.current.originY + dy, zoom));
+    }
+  };
+
+  const handleStagePointerUp = (e: React.PointerEvent<HTMLElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    if (panDragRef.current) {
+      panDragRef.current = null;
+    }
+  };
+
+  const handleStageWheel = (e: React.WheelEvent<HTMLElement>) => {
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      const delta = -e.deltaY * 0.003;
+      applyZoom(zoom + delta);
+    } else if (zoom > 1) {
+      setPan((prev) => clampPan(prev.x - e.deltaX, prev.y - e.deltaY, zoom));
+    }
+  };
+
   const handleCanvasPointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (panMode || e.button !== 0 || activePointersRef.current.size >= 2) return;
+    if (activeDrawPointerIdRef.current !== null) return;
     const pt = toCanvasPoint(e.clientX, e.clientY);
 
     if (tool === 'select') {
@@ -401,40 +680,59 @@ export function DiagramEditorModal({
       return;
     }
 
-    if (doc.els.length >= MAX_DIAGRAM_ELEMENTS) {
+    if (tool !== 'eraser' && doc.els.length >= MAX_DIAGRAM_ELEMENTS) {
       onToast(`Max ${MAX_DIAGRAM_ELEMENTS} elements per diagram`);
       return;
     }
 
+    e.preventDefault();
+    activeDrawPointerIdRef.current = e.pointerId;
     e.currentTarget.setPointerCapture?.(e.pointerId);
     const sx = snapCoord(pt.x, snapEnabled);
     const sy = snapCoord(pt.y, snapEnabled);
     const snapshot = cloneDoc(doc);
 
-    if (tool === 'line' || tool === 'arrow' || tool === 'dim') {
+    const edgeThreshold = Math.max(9, 13 / zoom);
+    const snappedToRuler = rulerOpen ? projectToRulerEdge(pt, ruler, edgeThreshold) : null;
+
+    if (tool === 'line' || tool === 'dotted' || tool === 'arrow' || tool === 'dim') {
       const id = makeElementId();
       const arrowHead: 0 | 1 | 2 = tool === 'arrow' ? 1 : tool === 'dim' ? 2 : 0;
+      const lineStyle: DiagramStrokeStyle =
+        tool === 'dotted' ? 2 : tool === 'dim' ? 1 : dashedMode;
+      const startX = snappedToRuler ? Math.round(snappedToRuler.x) : sx;
+      const startY = snappedToRuler ? Math.round(snappedToRuler.y) : sy;
+      if (snappedToRuler) setActiveRulerEdge(snappedToRuler.edge);
       const lineEl: LineElement = {
         id,
         t: 'l',
-        x1: sx,
-        y1: sy,
-        x2: sx,
-        y2: sy,
+        x1: startX,
+        y1: startY,
+        x2: startX,
+        y2: startY,
         a: arrowHead,
-        d: tool === 'dim' ? 1 : dashedMode,
+        d: lineStyle,
         c: activeColor,
       };
       setDoc((prev) => ({ ...prev, els: [...prev.els, lineEl] }));
-      setSelectedId(id);
-      dragRef.current = { kind: 'new-line', id, x1: sx, y1: sy, snapshot };
+      dragRef.current = {
+        kind: 'new-line',
+        id,
+        x1: startX,
+        y1: startY,
+        lastX2: startX,
+        lastY2: startY,
+        rulerEdge: snappedToRuler?.edge,
+        snapshot,
+      };
       return;
     }
 
     if (tool === 'pen') {
       const id = makeElementId();
-      const rx = Math.round(pt.x);
-      const ry = Math.round(pt.y);
+      const rx = Math.round(snappedToRuler ? snappedToRuler.x : pt.x);
+      const ry = Math.round(snappedToRuler ? snappedToRuler.y : pt.y);
+      if (snappedToRuler) setActiveRulerEdge(snappedToRuler.edge);
       const pathEl: PathElement = {
         id,
         t: 'p',
@@ -443,15 +741,49 @@ export function DiagramEditorModal({
         d: dashedMode,
       };
       setDoc((prev) => ({ ...prev, els: [...prev.els, pathEl] }));
-      setSelectedId(id);
-      dragRef.current = { kind: 'new-pen', id, points: [rx, ry], snapshot };
+      dragRef.current = {
+        kind: 'new-pen',
+        id,
+        points: [rx, ry],
+        rulerEdge: snappedToRuler?.edge,
+        snapshot,
+      };
+      return;
+    }
+
+    if (tool === 'eraser') {
+      if (!doc.els.some((el) => el.t !== 'e')) {
+        activeDrawPointerIdRef.current = null;
+        return;
+      }
+      const rx = Math.round(pt.x);
+      const ry = Math.round(pt.y);
+      setEraserCursor({ x: rx, y: ry });
+      const sh: EraseShield | undefined = rulerOpen
+        ? [
+            Math.round(ruler.cx),
+            Math.round(ruler.cy),
+            RULER_HALF_LEN,
+            RULER_HALF_THICK,
+            ruler.angle,
+          ]
+        : undefined;
+      const pts = [rx, ry];
+      dragRef.current = { kind: 'new-erase', points: pts, sz: eraserSize, sh, snapshot };
+      setDoc(applyEraserToDoc(snapshot, pts, eraserSize, sh, false));
     }
   };
 
   const handleCanvasPointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+    const pt = toCanvasPoint(e.clientX, e.clientY);
+    if (tool === 'eraser' && !panMode) {
+      setEraserCursor({ x: pt.x, y: pt.y });
+    }
     const drag = dragRef.current;
     if (!drag) return;
-    const pt = toCanvasPoint(e.clientX, e.clientY);
+    if (activeDrawPointerIdRef.current !== null && e.pointerId !== activeDrawPointerIdRef.current) {
+      return;
+    }
 
     if (drag.kind === 'move') {
       const dx = pt.x - drag.startX;
@@ -487,6 +819,7 @@ export function DiagramEditorModal({
               ),
             };
           }
+          if (orig.t === 'e') return orig;
           return {
             ...orig,
             x: snapCoord(clamp(orig.x + dx, 12, DIAGRAM_WIDTH - 12), snapEnabled),
@@ -524,9 +857,30 @@ export function DiagramEditorModal({
       return;
     }
 
+    if (drag.kind === 'ruler-move') {
+      const dx = pt.x - drag.startX;
+      const dy = pt.y - drag.startY;
+      setRuler((prev) => ({
+        ...prev,
+        cx: clamp(drag.originCx + dx, 12, DIAGRAM_WIDTH - 12),
+        cy: clamp(drag.originCy + dy, 8, DIAGRAM_HEIGHT - 8),
+      }));
+      return;
+    }
+
+    if (drag.kind === 'ruler-rotate') {
+      const curPointerAngle = (Math.atan2(pt.y - drag.cy, pt.x - drag.cx) * 180) / Math.PI;
+      const rawAngle = drag.startAngle + (curPointerAngle - drag.startPointerAngle);
+      const snappedAngle = snapEnabled ? Math.round(rawAngle / 15) * 15 : Math.round(rawAngle);
+      setRuler((prev) => ({ ...prev, angle: normalizeRulerAngle(snappedAngle) }));
+      return;
+    }
+
     if (drag.kind === 'line-end') {
-      const sx = snapCoord(pt.x, snapEnabled);
-      const sy = snapCoord(pt.y, snapEnabled);
+      const rulerHit = rulerOpen ? projectToRulerEdge(pt, ruler, Math.max(9, 13 / zoom)) : null;
+      const sx = rulerHit ? Math.round(rulerHit.x) : snapCoord(pt.x, snapEnabled);
+      const sy = rulerHit ? Math.round(rulerHit.y) : snapCoord(pt.y, snapEnabled);
+      setActiveRulerEdge(rulerHit?.edge ?? null);
       setDoc((prev) => ({
         ...prev,
         els: prev.els.map((el) => {
@@ -538,8 +892,18 @@ export function DiagramEditorModal({
     }
 
     if (drag.kind === 'new-line') {
-      const sx = snapCoord(pt.x, snapEnabled);
-      const sy = snapCoord(pt.y, snapEnabled);
+      let sx: number;
+      let sy: number;
+      if (drag.rulerEdge !== undefined && rulerOpen) {
+        const projected = projectAlongRulerEdge(pt, ruler, drag.rulerEdge, snapEnabled);
+        sx = Math.round(projected.x);
+        sy = Math.round(projected.y);
+      } else {
+        sx = snapCoord(pt.x, snapEnabled);
+        sy = snapCoord(pt.y, snapEnabled);
+      }
+      drag.lastX2 = sx;
+      drag.lastY2 = sy;
       setDoc((prev) => ({
         ...prev,
         els: prev.els.map((el) =>
@@ -549,13 +913,32 @@ export function DiagramEditorModal({
       return;
     }
 
-    if (drag.kind === 'new-pen') {
+    if (drag.kind === 'new-pen' || drag.kind === 'new-erase') {
+      if (drag.kind === 'new-pen' && drag.rulerEdge !== undefined && rulerOpen) {
+        const projected = projectAlongRulerEdge(pt, ruler, drag.rulerEdge, false);
+        const rx = Math.round(projected.x);
+        const ry = Math.round(projected.y);
+        const straight = [drag.points[0], drag.points[1], rx, ry];
+        drag.points = straight;
+        setDoc((prev) => ({
+          ...prev,
+          els: prev.els.map((el) =>
+            el.id === drag.id && el.t === 'p' ? { ...el, p: straight.slice() } : el,
+          ),
+        }));
+        return;
+      }
       const rx = Math.round(pt.x);
       const ry = Math.round(pt.y);
       const lastX = drag.points[drag.points.length - 2];
       const lastY = drag.points[drag.points.length - 1];
-      if (Math.hypot(rx - lastX, ry - lastY) < 3) return;
+      const minStep = Math.max(1.2, 2.4 / zoom);
+      if (Math.hypot(rx - lastX, ry - lastY) < minStep) return;
       drag.points.push(rx, ry);
+      if (drag.kind === 'new-erase') {
+        setDoc(applyEraserToDoc(drag.snapshot, drag.points, drag.sz, drag.sh, false));
+        return;
+      }
       const ptsCopy = drag.points.slice();
       setDoc((prev) => ({
         ...prev,
@@ -566,30 +949,93 @@ export function DiagramEditorModal({
     }
   };
 
-  const handleCanvasPointerUp = () => {
+  const handleCanvasPointerUp = (e: React.PointerEvent<SVGSVGElement>) => {
+    if (tool === 'eraser') {
+      setEraserCursor(null);
+    }
+    if (activeDrawPointerIdRef.current !== null && e.pointerId !== activeDrawPointerIdRef.current) {
+      return;
+    }
+    try {
+      e.currentTarget.releasePointerCapture?.(e.pointerId);
+    } catch {
+      // Ignore if capture already released
+    }
+    activeDrawPointerIdRef.current = null;
+
     const drag = dragRef.current;
     if (!drag) return;
     dragRef.current = null;
+    setActiveRulerEdge(null);
+
+    if (drag.kind === 'ruler-move' || drag.kind === 'ruler-rotate') {
+      return;
+    }
 
     if (drag.kind === 'new-line') {
-      const created = doc.els.find((el) => el.id === drag.id);
-      if (created && created.t === 'l' && Math.hypot(created.x2 - created.x1, created.y2 - created.y1) < 6) {
+      if (Math.hypot(drag.lastX2 - drag.x1, drag.lastY2 - drag.y1) < 6) {
         // Ignore accidental tap without drag
         setDoc(drag.snapshot);
         setSelectedId(null);
         return;
       }
       pushHistory(drag.snapshot);
+      setSelectedId(drag.id);
       return;
     }
 
-    if (drag.kind === 'new-pen') {
+    if (drag.kind === 'new-pen' || drag.kind === 'new-erase') {
+      if (drag.kind === 'new-pen' && drag.rulerEdge !== undefined && rulerOpen) {
+        const endPt = projectAlongRulerEdge(
+          toCanvasPoint(e.clientX, e.clientY),
+          ruler,
+          drag.rulerEdge,
+          false,
+        );
+        const ex = Math.round(endPt.x);
+        const ey = Math.round(endPt.y);
+        if (Math.hypot(ex - drag.points[0], ey - drag.points[1]) < 4) {
+          setDoc(drag.snapshot);
+          setSelectedId(null);
+          return;
+        }
+        const straight = [drag.points[0], drag.points[1], ex, ey];
+        setDoc((prev) => ({
+          ...prev,
+          els: prev.els.map((el) =>
+            el.id === drag.id && el.t === 'p' ? { ...el, p: straight } : el,
+          ),
+        }));
+        pushHistory(drag.snapshot);
+        return;
+      }
+      const endPt = toCanvasPoint(e.clientX, e.clientY);
+      const ex = Math.round(endPt.x);
+      const ey = Math.round(endPt.y);
+      const lastX = drag.points[drag.points.length - 2];
+      const lastY = drag.points[drag.points.length - 1];
+      if (ex !== lastX || ey !== lastY) {
+        drag.points.push(ex, ey);
+      }
+      if (drag.kind === 'new-erase') {
+        const simplifiedPts =
+          drag.points.length >= 4
+            ? simplifyFlatPoints(drag.points, 1.5, 36)
+            : drag.points;
+        const result = applyEraserToDoc(drag.snapshot, simplifiedPts, drag.sz, drag.sh, true);
+        setDoc(result);
+        // Only record undo history if erasing actually changed something
+        if (result !== drag.snapshot) {
+          pushHistory(drag.snapshot);
+        }
+        return;
+      }
       if (drag.points.length < 4) {
         setDoc(drag.snapshot);
         setSelectedId(null);
         return;
       }
-      const simplified = simplifyFlatPoints(drag.points, 2.2, 36);
+      const simplified = simplifyFlatPoints(drag.points, 1.1, 48);
       setDoc((prev) => ({
         ...prev,
         els: prev.els.map((el) =>
@@ -604,11 +1050,14 @@ export function DiagramEditorModal({
   };
 
   const handleSave = () => {
-    if (isOverLimit) {
-      onToast(`Diagram is ${formatKb(byteSize)} (max ${formatKb(MAX_DIAGRAM_BYTES)}). Simplify strokes to save.`);
+    const compacted = pruneFullyErasedElements(doc);
+    const out = serializeDiagram(compacted);
+    const outBytes = utf8Bytes(out);
+    if (outBytes > MAX_DIAGRAM_BYTES) {
+      onToast(`Diagram is ${formatKb(outBytes)} (max ${formatKb(MAX_DIAGRAM_BYTES)}). Simplify strokes to save.`);
       return;
     }
-    onSave(serialized);
+    onSave(out);
   };
 
   const stampDef = selectedEl?.t === 's' ? getStampDefinition(selectedEl.k) : undefined;
@@ -672,11 +1121,88 @@ export function DiagramEditorModal({
           />
         </aside>
 
-        {/* Center Stage: Snap-Grid Canvas */}
-        <main className="flex-1 min-h-0 flex flex-col items-center justify-center p-3 sm:p-6 gap-3 overflow-y-auto">
-          {/* Over-Limit Warning Bar */}
+        {/* Right Workspace Column: Top Zoom Bar + Unobstructed Canvas + Docked Bottom Inspector */}
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col overflow-hidden">
+          {/* Dedicated Slim Top Utility Bar (never overlays the canvas) */}
+          <div className="shrink-0 px-3 py-1.5 border-b border-slate-900/8 dark:border-white/10 bg-white/75 dark:bg-slate-900/65 flex flex-wrap items-center justify-between gap-2">
+            {/* Precision Zoom Controls */}
+            <div className="inline-flex items-center gap-1 rounded-xl border border-slate-900/12 dark:border-white/15 bg-white dark:bg-slate-900 px-1 py-0.5">
+              <button
+                type="button"
+                onClick={() => applyZoom(zoom - 0.25)}
+                disabled={zoom <= 1}
+                aria-label="Zoom out"
+                title="Zoom out"
+                className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-slate-700 hover:bg-slate-900/6 dark:text-slate-200 dark:hover:bg-white/10 disabled:opacity-35 cursor-pointer"
+              >
+                <Minus className="w-3.5 h-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={resetZoom}
+                title="Reset zoom to 100%"
+                className="min-h-[30px] min-w-[46px] px-1.5 rounded-lg text-xs font-bold tabular-nums text-slate-800 hover:bg-slate-900/6 dark:text-slate-100 dark:hover:bg-white/10 cursor-pointer"
+              >
+                {Math.round(zoom * 100)}%
+              </button>
+              <button
+                type="button"
+                onClick={() => applyZoom(zoom + 0.25)}
+                disabled={zoom >= 4}
+                aria-label="Zoom in"
+                title="Zoom in"
+                className="min-h-[30px] min-w-[30px] flex items-center justify-center rounded-lg text-slate-700 hover:bg-slate-900/6 dark:text-slate-200 dark:hover:bg-white/10 disabled:opacity-35 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+              {zoom > 1 && (
+                <>
+                  <span aria-hidden="true" className="w-px h-4 bg-slate-900/12 dark:bg-white/15 mx-0.5" />
+                  <button
+                    type="button"
+                    onClick={() => setPanMode((p) => !p)}
+                    aria-label="Toggle pan mode"
+                    title="Pan canvas"
+                    className={`min-h-[30px] px-2 rounded-lg inline-flex items-center gap-1 text-[11px] font-bold transition-colors cursor-pointer ${
+                      panMode
+                        ? 'bg-indigo-600/14 text-indigo-700 dark:bg-indigo-400/20 dark:text-indigo-200'
+                        : 'text-slate-600 hover:bg-slate-900/6 dark:text-slate-300 dark:hover:bg-white/10'
+                    }`}
+                  >
+                    <Hand className="w-3.5 h-3.5" />
+                    Pan
+                  </button>
+                </>
+              )}
+            </div>
+
+            {/* Canvas Actions (Simplify / Clear) */}
+            {doc.els.length > 0 && (
+              <div className="flex items-center gap-1.5 ml-auto">
+                {hasPenPaths && (
+                  <button
+                    type="button"
+                    onClick={handleSimplifyStrokes}
+                    className="min-h-[32px] inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white px-2 cursor-pointer"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    Simplify
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleClearCanvas}
+                  className="min-h-[32px] inline-flex items-center gap-1 text-[11px] font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400 px-2 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  Clear
+                </button>
+              </div>
+            )}
+          </div>
+
           {isOverLimit && (
-            <div className="w-full max-w-3xl rounded-xl border border-rose-600/35 bg-rose-500/10 dark:border-rose-400/35 dark:bg-rose-500/18 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
+            <div className="shrink-0 border-b border-rose-600/35 bg-rose-500/12 dark:border-rose-400/35 dark:bg-rose-950/90 px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-800 dark:text-rose-200">
               <span className="font-semibold">
                 Exceeds {formatKb(MAX_DIAGRAM_BYTES)} cloud cap ({formatKb(byteSize)}). Simplify strokes or delete a shape.
               </span>
@@ -684,7 +1210,7 @@ export function DiagramEditorModal({
                 <button
                   type="button"
                   onClick={handleSimplifyStrokes}
-                  className="min-h-[34px] inline-flex items-center gap-1.5 ui-btn-secondary px-3 text-xs font-bold cursor-pointer"
+                  className="min-h-[30px] inline-flex items-center gap-1.5 ui-btn-secondary px-2.5 text-xs font-bold cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
                   Simplify strokes
@@ -693,8 +1219,30 @@ export function DiagramEditorModal({
             </div>
           )}
 
+          {/* Center Stage: Pure Unobstructed Zoomable Snap-Grid Canvas */}
+          <main
+            ref={stageRef}
+            onPointerDownCapture={handleStagePointerDownCapture}
+            onPointerDown={handleStagePointerDown}
+            onPointerMove={handleStagePointerMove}
+            onPointerUpCapture={handleStagePointerUp}
+            onPointerCancelCapture={handleStagePointerUp}
+            onWheel={handleStageWheel}
+            className={`relative flex-1 min-h-0 flex flex-col items-center justify-center p-3 sm:p-5 gap-2 overflow-hidden touch-none ${
+              panMode ? 'cursor-grab active:cursor-grabbing' : ''
+            }`}
+          >
+
+          {/* Zoomable & Pannable Transform Wrapper */}
+          <div
+            className="w-full max-w-3xl flex flex-col items-center gap-2 will-change-transform"
+            style={{
+              transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
+              transformOrigin: 'center center',
+            }}
+          >
           {/* Formula-box-proportioned Canvas Container */}
-          <div className="relative w-full max-w-3xl aspect-[9/4] rounded-2xl border border-slate-900/14 dark:border-white/18 bg-white dark:bg-slate-900 shadow-sm overflow-hidden select-none">
+          <div className="relative w-full aspect-[9/4] rounded-2xl border border-slate-900/14 dark:border-white/18 bg-white dark:bg-slate-900 shadow-sm overflow-hidden select-none">
             {/* Interactive SVG Surface */}
             <svg
               ref={svgRef}
@@ -703,14 +1251,19 @@ export function DiagramEditorModal({
               onPointerMove={handleCanvasPointerMove}
               onPointerUp={handleCanvasPointerUp}
               onPointerCancel={handleCanvasPointerUp}
+              onPointerLeave={() => setEraserCursor(null)}
               className={`w-full h-full touch-none ${
-                tool === 'pen'
-                  ? 'cursor-crosshair'
-                  : tool === 'text'
-                    ? 'cursor-text'
-                    : tool === 'line' || tool === 'arrow' || tool === 'dim'
+                panMode
+                  ? 'cursor-grab active:cursor-grabbing'
+                  : tool === 'eraser'
+                    ? 'cursor-none'
+                    : tool === 'pen'
                       ? 'cursor-crosshair'
-                      : 'cursor-default'
+                      : tool === 'text'
+                        ? 'cursor-text'
+                        : tool === 'line' || tool === 'dotted' || tool === 'arrow' || tool === 'dim'
+                          ? 'cursor-crosshair'
+                          : 'cursor-default'
               }`}
             >
               {/* Snap Grid Background */}
@@ -774,13 +1327,16 @@ export function DiagramEditorModal({
                   <circle
                     cx={0}
                     cy={-selectedEl.h / 2 - 15}
-                    r={6}
+                    r={Math.max(2.8, 6 / zoom)}
                     fill={isDark ? '#1e1b4b' : '#eef2ff'}
                     stroke={isDark ? '#a5b4fc' : '#4f46e5'}
-                    strokeWidth={1.6}
+                    strokeWidth={Math.max(0.75, 1.6 / zoom)}
                     className="cursor-grab"
                     onPointerDown={(e) => {
+                      if (panMode || e.button !== 0 || activePointersRef.current.size >= 2) return;
+                      if (activeDrawPointerIdRef.current !== null) return;
                       e.stopPropagation();
+                      activeDrawPointerIdRef.current = e.pointerId;
                       svgRef.current?.setPointerCapture?.(e.pointerId);
                       dragRef.current = {
                         kind: 'rotate',
@@ -795,13 +1351,16 @@ export function DiagramEditorModal({
                   <circle
                     cx={selectedEl.w / 2 + 3}
                     cy={selectedEl.h / 2 + 3}
-                    r={6}
+                    r={Math.max(2.8, 6 / zoom)}
                     fill={isDark ? '#1e1b4b' : '#eef2ff'}
                     stroke={isDark ? '#a5b4fc' : '#4f46e5'}
-                    strokeWidth={1.6}
+                    strokeWidth={Math.max(0.75, 1.6 / zoom)}
                     className="cursor-nwse-resize"
                     onPointerDown={(e) => {
+                      if (panMode || e.button !== 0 || activePointersRef.current.size >= 2) return;
+                      if (activeDrawPointerIdRef.current !== null) return;
                       e.stopPropagation();
+                      activeDrawPointerIdRef.current = e.pointerId;
                       svgRef.current?.setPointerCapture?.(e.pointerId);
                       dragRef.current = {
                         kind: 'resize',
@@ -821,13 +1380,16 @@ export function DiagramEditorModal({
                   <circle
                     cx={selectedEl.x1}
                     cy={selectedEl.y1}
-                    r={6}
+                    r={Math.max(2.8, 6 / zoom)}
                     fill={isDark ? '#1e1b4b' : '#eef2ff'}
                     stroke={isDark ? '#a5b4fc' : '#4f46e5'}
-                    strokeWidth={1.6}
+                    strokeWidth={Math.max(0.75, 1.6 / zoom)}
                     className="cursor-grab"
                     onPointerDown={(e) => {
+                      if (panMode || e.button !== 0 || activePointersRef.current.size >= 2) return;
+                      if (activeDrawPointerIdRef.current !== null) return;
                       e.stopPropagation();
+                      activeDrawPointerIdRef.current = e.pointerId;
                       svgRef.current?.setPointerCapture?.(e.pointerId);
                       dragRef.current = {
                         kind: 'line-end',
@@ -840,13 +1402,16 @@ export function DiagramEditorModal({
                   <circle
                     cx={selectedEl.x2}
                     cy={selectedEl.y2}
-                    r={6}
+                    r={Math.max(2.8, 6 / zoom)}
                     fill={isDark ? '#1e1b4b' : '#eef2ff'}
                     stroke={isDark ? '#a5b4fc' : '#4f46e5'}
-                    strokeWidth={1.6}
+                    strokeWidth={Math.max(0.75, 1.6 / zoom)}
                     className="cursor-grab"
                     onPointerDown={(e) => {
+                      if (panMode || e.button !== 0 || activePointersRef.current.size >= 2) return;
+                      if (activeDrawPointerIdRef.current !== null) return;
                       e.stopPropagation();
+                      activeDrawPointerIdRef.current = e.pointerId;
                       svgRef.current?.setPointerCapture?.(e.pointerId);
                       dragRef.current = {
                         kind: 'line-end',
@@ -858,49 +1423,308 @@ export function DiagramEditorModal({
                   />
                 </g>
               )}
-            </svg>
+              {/* Interactive Drafting Ruler Overlay (editor-only, never saved) */}
+              {rulerOpen && (
+                <g
+                  transform={`translate(${ruler.cx}, ${ruler.cy}) rotate(${ruler.angle})`}
+                  className="select-none"
+                >
+                  {/* Translucent frosted ruler body (inset vertically so outer edges stay drawable) */}
+                  <rect
+                    x={-RULER_HALF_LEN}
+                    y={-RULER_HALF_THICK}
+                    width={RULER_HALF_LEN * 2}
+                    height={RULER_HALF_THICK * 2}
+                    rx={2.5}
+                    fill={isDark ? 'rgba(30, 41, 59, 0.72)' : 'rgba(248, 250, 252, 0.8)'}
+                    stroke={isDark ? 'rgba(148, 163, 184, 0.55)' : 'rgba(71, 85, 105, 0.45)'}
+                    strokeWidth={Math.max(0.6, 0.9 / zoom)}
+                    pointerEvents="none"
+                  />
+                  {/* Active straight-edge magnetic highlight */}
+                  <line
+                    x1={-RULER_HALF_LEN + 2}
+                    y1={-RULER_HALF_THICK}
+                    x2={RULER_HALF_LEN - 2}
+                    y2={-RULER_HALF_THICK}
+                    stroke={
+                      activeRulerEdge === -1
+                        ? isDark
+                          ? '#818cf8'
+                          : '#4f46e5'
+                        : 'transparent'
+                    }
+                    strokeWidth={Math.max(1.1, 1.8 / zoom)}
+                    strokeLinecap="round"
+                    pointerEvents="none"
+                  />
+                  <line
+                    x1={-RULER_HALF_LEN + 2}
+                    y1={RULER_HALF_THICK}
+                    x2={RULER_HALF_LEN - 2}
+                    y2={RULER_HALF_THICK}
+                    stroke={
+                      activeRulerEdge === 1
+                        ? isDark
+                          ? '#818cf8'
+                          : '#4f46e5'
+                        : 'transparent'
+                    }
+                    strokeWidth={Math.max(1.1, 1.8 / zoom)}
+                    strokeLinecap="round"
+                    pointerEvents="none"
+                  />
+                  {/* Tick marks (every 6px = ½ grid unit, numbered every 60px = 5 units) */}
+                  {Array.from({ length: 41 }, (_, i) => {
+                    const x = -RULER_HALF_LEN + i * 6;
+                    const isMajor = i % 10 === 0;
+                    const isGrid = i % 2 === 0;
+                    const tickLen = isMajor ? 5.6 : isGrid ? 3.8 : 2.2;
+                    const tickColor = isDark
+                      ? isMajor
+                        ? 'rgba(226, 232, 240, 0.85)'
+                        : 'rgba(148, 163, 184, 0.6)'
+                      : isMajor
+                        ? 'rgba(15, 23, 42, 0.78)'
+                        : 'rgba(71, 85, 105, 0.5)';
+                    return (
+                      <g key={i} pointerEvents="none">
+                        <line
+                          x1={x}
+                          y1={-RULER_HALF_THICK}
+                          x2={x}
+                          y2={-RULER_HALF_THICK + tickLen}
+                          stroke={tickColor}
+                          strokeWidth={isMajor ? 0.8 : 0.55}
+                        />
+                        <line
+                          x1={x}
+                          y1={RULER_HALF_THICK}
+                          x2={x}
+                          y2={RULER_HALF_THICK - tickLen * 0.72}
+                          stroke={tickColor}
+                          strokeWidth={isMajor ? 0.7 : 0.5}
+                          opacity={0.7}
+                        />
+                        {isMajor && i > 0 && i < 40 && (
+                          <text
+                            x={x}
+                            y={-RULER_HALF_THICK + 9.2}
+                            fontSize={5.2}
+                            fontWeight={700}
+                            textAnchor="middle"
+                            fill={isDark ? '#cbd5e1' : '#334155'}
+                            style={{ fontVariantNumeric: 'tabular-nums' }}
+                          >
+                            {i / 2}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  })}
+                  {/* Draggable center strip to reposition ruler (inset so outer edges snap drawing strokes) */}
+                  <rect
+                    x={-RULER_HALF_LEN + 20}
+                    y={-RULER_HALF_THICK + 3.5}
+                    width={(RULER_HALF_LEN - 20) * 2}
+                    height={RULER_HALF_THICK * 2 - 7}
+                    fill="transparent"
+                    className={panMode ? 'cursor-grab' : 'cursor-move'}
+                    onPointerDown={(e) => {
+                      if (panMode || e.button !== 0 || activePointersRef.current.size >= 2) return;
+                      if (activeDrawPointerIdRef.current !== null) return;
+                      e.stopPropagation();
+                      e.preventDefault();
+                      activeDrawPointerIdRef.current = e.pointerId;
+                      svgRef.current?.setPointerCapture?.(e.pointerId);
+                      const pt = toCanvasPoint(e.clientX, e.clientY);
+                      dragRef.current = {
+                        kind: 'ruler-move',
+                        startX: pt.x,
+                        startY: pt.y,
+                        originCx: ruler.cx,
+                        originCy: ruler.cy,
+                      };
+                    }}
+                  />
+                  {/* Angle readout at ruler center */}
+                  <rect
+                    x={-16}
+                    y={-4.8}
+                    width={32}
+                    height={10.5}
+                    rx={3}
+                    fill={isDark ? 'rgba(15, 23, 42, 0.72)' : 'rgba(255, 255, 255, 0.85)'}
+                    pointerEvents="none"
+                  />
+                  <text
+                    x={0}
+                    y={0.6}
+                    fontSize={6.8}
+                    fontWeight={800}
+                    textAnchor="middle"
+                    dominantBaseline="central"
+                    fill={isDark ? '#a5b4fc' : '#4338ca'}
+                    pointerEvents="none"
+                    style={{ fontVariantNumeric: 'tabular-nums' }}
+                  >
+                    {ruler.angle}°
+                  </text>
+                  {/* Left & Right Rotate Knobs */}
+                  {([-1, 1] as const).map((side) => (
+                    <g key={side}>
+                      <circle
+                        cx={side * (RULER_HALF_LEN - 10)}
+                        cy={0}
+                        r={Math.max(3.2, 5.2 / zoom)}
+                        fill={isDark ? 'rgba(30, 27, 75, 0.9)' : 'rgba(238, 242, 255, 0.95)'}
+                        stroke={isDark ? '#a5b4fc' : '#4f46e5'}
+                        strokeWidth={Math.max(0.65, 1.1 / zoom)}
+                        className="cursor-grab"
+                        onPointerDown={(e) => {
+                          if (panMode || e.button !== 0 || activePointersRef.current.size >= 2) return;
+                          if (activeDrawPointerIdRef.current !== null) return;
+                          e.stopPropagation();
+                          e.preventDefault();
+                          activeDrawPointerIdRef.current = e.pointerId;
+                          svgRef.current?.setPointerCapture?.(e.pointerId);
+                          const pt = toCanvasPoint(e.clientX, e.clientY);
+                          const startPointerAngle =
+                            (Math.atan2(pt.y - ruler.cy, pt.x - ruler.cx) * 180) / Math.PI;
+                          dragRef.current = {
+                            kind: 'ruler-rotate',
+                            cx: ruler.cx,
+                            cy: ruler.cy,
+                            startAngle: ruler.angle,
+                            startPointerAngle,
+                          };
+                        }}
+                      />
+                      <circle
+                        cx={side * (RULER_HALF_LEN - 10)}
+                        cy={0}
+                        r={Math.max(1.1, 1.6 / zoom)}
+                        fill={isDark ? '#a5b4fc' : '#4f46e5'}
+                        pointerEvents="none"
+                      />
+                    </g>
+                  ))}
+                </g>
+              )}
 
-            {/* Empty-Canvas Quick Start Hint */}
-            {doc.els.length === 0 && (
-              <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-4 text-center">
-                <p className="text-xs sm:text-sm font-semibold text-slate-500 dark:text-slate-400 max-w-sm">
-                  Search JEE shapes to stamp, or pick Arrow / Pen below to sketch directly.
-                </p>
-                <div className="pointer-events-auto mt-3 flex flex-wrap items-center justify-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => addQuickStampByKey('hollow_sphere')}
-                    className="min-h-[34px] ui-btn-secondary px-3 py-1 text-xs font-semibold cursor-pointer"
-                  >
-                    Hollow Sphere
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => addQuickStampByKey('solid_hemi')}
-                    className="min-h-[34px] ui-btn-secondary px-3 py-1 text-xs font-semibold cursor-pointer"
-                  >
-                    Solid Hemisphere
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => addQuickStampByKey('com_dot')}
-                    className="min-h-[34px] ui-btn-secondary px-3 py-1 text-xs font-semibold cursor-pointer"
-                  >
-                    COM Marker
-                  </button>
-                </div>
-              </div>
-            )}
+              {tool === 'eraser' && !panMode && eraserCursor && (
+                <circle
+                  cx={eraserCursor.x}
+                  cy={eraserCursor.y}
+                  r={eraserSize / 2}
+                  fill={isDark ? 'rgba(248,113,113,0.18)' : 'rgba(244,63,94,0.14)'}
+                  stroke={isDark ? '#fda4af' : '#e11d48'}
+                  strokeWidth={Math.max(0.6, 1.1 / zoom)}
+                  pointerEvents="none"
+                />
+              )}
+            </svg>
+          </div>
           </div>
 
           {/* Caption below canvas */}
-          <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
-            Canvas matches the concept formula box size. {snapEnabled ? 'Snap grid on (12px).' : 'Free placement.'}
+          <p className="pointer-events-none text-[11px] text-slate-500 dark:text-slate-400 text-center">
+            {rulerOpen
+              ? 'Drag ruler to move, knobs to rotate. Draw along either edge to snap straight.'
+              : `Canvas matches the concept formula box size. ${snapEnabled ? 'Snap grid on (12px).' : 'Free placement.'} ${zoom > 1 ? 'Pinch or use Pan to move.' : 'Pinch or tap + to zoom.'}`}
           </p>
 
+          </main>
+
+          {/* Dedicated Docked Inspector Bar BELOW the canvas (never overlaps the diagram) */}
+          <div className="shrink-0 min-h-[54px] border-t border-slate-900/10 dark:border-white/12 bg-white/95 dark:bg-slate-900/95 px-3 py-2 flex items-center justify-center">
+          {/* Ruler Quick Angle Strip (when Ruler is visible and nothing selected) */}
+          {rulerOpen && !selectedEl && tool !== 'eraser' && (
+            <div className="inline-flex flex-wrap items-center justify-center gap-1.5">
+              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 px-1 inline-flex items-center gap-1">
+                <Ruler className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />
+                {ruler.angle}°
+              </span>
+              <div className="inline-flex items-center gap-0.5 p-0.5 ui-segmented" role="group" aria-label="Ruler angle presets">
+                {RULER_PRESET_ANGLES.map((deg) => (
+                  <button
+                    key={deg}
+                    type="button"
+                    data-active={ruler.angle === deg}
+                    onClick={() => setRuler((prev) => ({ ...prev, angle: deg }))}
+                    className="min-h-[28px] px-2 text-[11px] tabular-nums ui-segment cursor-pointer"
+                  >
+                    {deg}°
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setRuler({
+                    cx: DIAGRAM_WIDTH / 2,
+                    cy: DIAGRAM_HEIGHT / 2 + 12,
+                    angle: 0,
+                  })
+                }
+                className="min-h-[28px] px-2 text-[11px] font-semibold text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white cursor-pointer"
+              >
+                Reset
+              </button>
+              <button
+                type="button"
+                onClick={() => setRulerOpen(false)}
+                className="min-h-[28px] px-2 text-[11px] font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400 cursor-pointer"
+              >
+                Hide
+              </button>
+            </div>
+          )}
+
+          {/* Eraser Size Strip (when Eraser tool is active) */}
+          {tool === 'eraser' && !selectedEl && (
+            <div className="inline-flex items-center gap-2">
+              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                Eraser size
+              </span>
+              <div className="inline-flex items-center gap-0.5 p-0.5 ui-segmented" role="group" aria-label="Eraser size">
+                {(
+                  [
+                    { sz: 6, label: 'Fine' },
+                    { sz: 12, label: 'Med' },
+                    { sz: 22, label: 'Wide' },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.sz}
+                    type="button"
+                    data-active={eraserSize === opt.sz}
+                    onClick={() => setEraserSize(opt.sz)}
+                    className="min-h-[30px] px-2.5 text-[11px] ui-segment cursor-pointer"
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              {rulerOpen && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                  <Ruler className="w-3.5 h-3.5" />
+                  Ruler shields behind
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Default quiet hint row when nothing is selected and no tool strip is active */}
+          {!selectedEl && tool !== 'eraser' && !rulerOpen && (
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
+              Tap an element with Select to change color or style.
+            </p>
+          )}
+
           {/* Context Style Strip (only when an element is selected) */}
-          {selectedEl && (
-            <div className="w-full max-w-3xl rounded-2xl border border-slate-900/10 dark:border-white/12 bg-white/90 dark:bg-slate-900/90 px-3 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+          {selectedEl && selectedEl.t !== 'e' && (
+            <div className="w-full max-w-3xl flex flex-wrap items-center justify-between gap-2.5">
               {/* Color Picker */}
               <div className="flex items-center gap-1.5" role="group" aria-label="Element color">
                 {DIAGRAM_COLORS.map((c) => {
@@ -913,7 +1737,7 @@ export function DiagramEditorModal({
                       aria-label={`Color ${c.label}`}
                       onClick={() => {
                         setActiveColor(c.id);
-                        updateSelected((el) => ({ ...el, c: c.id }));
+                        updateSelected((el) => (el.t === 'e' ? el : { ...el, c: c.id }));
                       }}
                       className={`w-7 h-7 rounded-full border-2 cursor-pointer transition-transform ${
                         active ? 'scale-110 border-slate-900 dark:border-white' : 'border-transparent'
@@ -985,21 +1809,31 @@ export function DiagramEditorModal({
                 </div>
               )}
 
-              {/* Dashed Toggle (stamps, lines, paths) */}
+              {/* Stroke Style Selector (stamps, lines, paths) */}
               {selectedEl.t !== 'x' && (
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateSelected((el) =>
-                      el.t === 'x' ? el : { ...el, d: el.d === 1 ? 0 : 1 },
-                    )
-                  }
-                  className={`min-h-[34px] px-2.5 text-[11px] font-bold cursor-pointer ${
-                    selectedEl.d === 1 ? 'ui-btn-tonal' : 'ui-btn-secondary'
-                  }`}
-                >
-                  {selectedEl.d === 1 ? 'Dashed' : 'Solid'}
-                </button>
+                <div className="inline-flex items-center gap-0.5 p-0.5 ui-segmented" role="group" aria-label="Stroke style">
+                  {(
+                    [
+                      { d: 0, label: 'Solid' },
+                      { d: 1, label: 'Dashed' },
+                      { d: 2, label: 'Dotted' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.d}
+                      type="button"
+                      data-active={selectedEl.d === opt.d}
+                      onClick={() =>
+                        updateSelected((el) =>
+                          el.t === 'x' || el.t === 'e' ? el : { ...el, d: opt.d },
+                        )
+                      }
+                      className="min-h-[30px] px-2 text-[11px] ui-segment cursor-pointer"
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               )}
 
               {/* Text Edit Controls */}
@@ -1008,14 +1842,16 @@ export function DiagramEditorModal({
                   <input
                     type="text"
                     value={selectedEl.s}
-                    maxLength={48}
+                    maxLength={MAX_LABEL_LENGTH}
                     onChange={(e) =>
                       updateSelected(
                         (el) => (el.t === 'x' ? { ...el, s: e.target.value } : el),
                         false,
                       )
                     }
-                    className="flex-1 min-w-0 min-h-[34px] ui-input px-2.5 text-xs font-semibold"
+                    className={`flex-1 min-w-0 min-h-[34px] ui-input px-2.5 text-xs ${
+                      isLatexDiagramLabel(selectedEl.s) ? 'font-mono font-medium' : 'font-semibold'
+                    }`}
                     aria-label="Edit label text"
                   />
                   <button
@@ -1069,30 +1905,8 @@ export function DiagramEditorModal({
             </div>
           )}
 
-          {/* Secondary Compact Actions Row */}
-          {doc.els.length > 0 && (
-            <div className="flex flex-wrap items-center justify-center gap-2">
-              {hasPenPaths && (
-                <button
-                  type="button"
-                  onClick={handleSimplifyStrokes}
-                  className="min-h-[36px] inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white px-2.5 cursor-pointer"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  Simplify strokes
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={handleClearCanvas}
-                className="min-h-[36px] inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-700 dark:text-rose-400 px-2.5 cursor-pointer"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                Clear canvas
-              </button>
-            </div>
-          )}
-        </main>
+          </div>
+        </div>
       </div>
 
       {/* Bottom Thumb-Zone Tool Rail */}
@@ -1124,6 +1938,15 @@ export function DiagramEditorModal({
             }}
           />
           <ToolButton
+            icon={MoreHorizontal}
+            label="Dotted"
+            active={tool === 'dotted'}
+            onClick={() => {
+              setSelectedId(null);
+              setTool('dotted');
+            }}
+          />
+          <ToolButton
             icon={ArrowRight}
             label="Arrow"
             active={tool === 'arrow'}
@@ -1151,12 +1974,30 @@ export function DiagramEditorModal({
             }}
           />
           <ToolButton
+            icon={Eraser}
+            label="Erase"
+            active={tool === 'eraser'}
+            onClick={() => {
+              setSelectedId(null);
+              setTool('eraser');
+            }}
+          />
+          <ToolButton
             icon={Type}
             label="Label"
             active={tool === 'text'}
             onClick={() => {
               setSelectedId(null);
               setTool('text');
+            }}
+          />
+          <ToolButton
+            icon={Ruler}
+            label="Ruler"
+            active={rulerOpen}
+            onClick={() => {
+              setSelectedId(null);
+              setRulerOpen((o) => !o);
             }}
           />
           <ToolButton
@@ -1239,33 +2080,72 @@ export function DiagramEditorModal({
               </button>
             </div>
 
-            <input
-              type="text"
-              autoFocus
-              maxLength={48}
-              value={textDraft}
-              onChange={(e) => setTextDraft(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') {
-                  e.preventDefault();
-                  commitTextLabel();
-                }
-              }}
-              placeholder="e.g. 3R/8, COM, R/2, θ"
-              className="w-full min-h-[44px] ui-input px-3 text-sm font-semibold"
-            />
+            <div className="space-y-1.5">
+              <input
+                type="text"
+                autoFocus
+                maxLength={MAX_LABEL_LENGTH}
+                value={textDraft}
+                onChange={(e) => setTextDraft(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    commitTextLabel();
+                  }
+                }}
+                placeholder="e.g. \frac{3R}{8}, v_0, \theta, COM"
+                className={`w-full min-h-[44px] ui-input px-3 text-sm ${
+                  isLatexDiagramLabel(textDraft) ? 'font-mono font-medium' : 'font-semibold'
+                }`}
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                Supports LaTeX directly (like \frac&#123;3R&#125;&#123;8&#125;, \theta, v_0) or wrapped in $...$
+              </p>
+            </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              {QUICK_LABEL_TOKENS.map((tok) => (
-                <button
-                  key={tok}
-                  type="button"
-                  onClick={() => setTextDraft((prev) => (prev ? `${prev}${tok}` : tok).slice(0, 48))}
-                  className="min-h-[32px] px-2.5 ui-btn-secondary text-xs font-semibold cursor-pointer"
-                >
-                  {tok}
-                </button>
-              ))}
+            {textDraft.trim() && (
+              <div className="rounded-xl border border-indigo-600/20 bg-indigo-500/6 dark:border-indigo-400/25 dark:bg-indigo-500/14 px-3 py-2.5 min-h-[46px] flex items-center justify-center overflow-x-auto">
+                {isLatexDiagramLabel(textDraft) ? (
+                  <DiagramLatexSpan
+                    text={textDraft}
+                    color={isDark ? '#f1f5f9' : '#0f172a'}
+                    fontSize={15}
+                  />
+                ) : (
+                  <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
+                    {textDraft}
+                  </span>
+                )}
+              </div>
+            )}
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_LATEX_SNIPPETS.map((snip) => (
+                  <button
+                    key={snip.label}
+                    type="button"
+                    onClick={() =>
+                      setTextDraft((prev) => (prev ? `${prev}${snip.insert}` : snip.insert).slice(0, MAX_LABEL_LENGTH))
+                    }
+                    className="min-h-[32px] px-2.5 ui-btn-tonal text-xs font-bold cursor-pointer"
+                  >
+                    {snip.label}
+                  </button>
+                ))}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {QUICK_LABEL_TOKENS.map((tok) => (
+                  <button
+                    key={tok}
+                    type="button"
+                    onClick={() => setTextDraft((prev) => (prev ? `${prev}${tok}` : tok).slice(0, MAX_LABEL_LENGTH))}
+                    className="min-h-[32px] px-2.5 ui-btn-secondary text-xs font-semibold cursor-pointer"
+                  >
+                    {tok}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="flex justify-end gap-2.5">

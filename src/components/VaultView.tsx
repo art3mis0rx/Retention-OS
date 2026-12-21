@@ -408,6 +408,11 @@ export function VaultView({
                         isDark={isDark}
                         canEdit={canEditDiagrams && Boolean(onUpdateConceptDiagram)}
                         onEdit={() => setEditingDiagramConceptId(c.id)}
+                        onResize={
+                          onUpdateConceptDiagram
+                            ? (serialized) => onUpdateConceptDiagram(c.id, serialized)
+                            : undefined
+                        }
                       />
                     ) : (
                       canEditDiagrams && onUpdateConceptDiagram && (
