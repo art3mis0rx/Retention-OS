@@ -86,6 +86,7 @@ interface StampGlyphProps {
   fill: string;
   strokeWidth?: number;
   dash?: string;
+  isDark?: boolean;
 }
 
 /**
@@ -100,6 +101,7 @@ export function StampGlyph({
   fill,
   strokeWidth = 1.8,
   dash,
+  isDark = false,
 }: StampGlyphProps) {
   const hw = w / 2;
   const hh = h / 2;
@@ -830,6 +832,845 @@ export function StampGlyph({
         />
       );
 
+    // --- 3D Solids ---
+    case 'cube_3d': {
+      const s = Math.min(w, h) * 0.62;
+      const dx = s * 0.36;
+      const dy = s * 0.28;
+      const x0 = -s / 2 - dx / 2;
+      const y0 = -s / 2 + dy / 2;
+      return (
+        <g stroke={stroke} strokeLinejoin="round">
+          <rect x={x0} y={y0} width={s} height={s} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <polygon points={`${x0},${y0} ${x0 + dx},${y0 - dy} ${x0 + s + dx},${y0 - dy} ${x0 + s},${y0}`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <polygon points={`${x0 + s},${y0} ${x0 + s + dx},${y0 - dy} ${x0 + s + dx},${y0 + s - dy} ${x0 + s},${y0 + s}`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <line x1={x0} y1={y0 + s} x2={x0 + dx} y2={y0 + s - dy} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+          <line x1={x0 + dx} y1={y0 - dy} x2={x0 + dx} y2={y0 + s - dy} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+          <line x1={x0 + dx} y1={y0 + s - dy} x2={x0 + s + dx} y2={y0 + s - dy} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+        </g>
+      );
+    }
+
+    case 'cuboid_3d': {
+      const bw = w * 0.72;
+      const bh = h * 0.64;
+      const dx = w * 0.22;
+      const dy = h * 0.26;
+      const x0 = -hw + 2;
+      const y0 = -hh + dy + 2;
+      return (
+        <g stroke={stroke} strokeLinejoin="round">
+          <rect x={x0} y={y0} width={bw} height={bh} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <polygon points={`${x0},${y0} ${x0 + dx},${y0 - dy} ${x0 + bw + dx},${y0 - dy} ${x0 + bw},${y0}`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <polygon points={`${x0 + bw},${y0} ${x0 + bw + dx},${y0 - dy} ${x0 + bw + dx},${y0 + bh - dy} ${x0 + bw},${y0 + bh}`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <line x1={x0} y1={y0 + bh} x2={x0 + dx} y2={y0 + bh - dy} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+          <line x1={x0 + dx} y1={y0 - dy} x2={x0 + dx} y2={y0 + bh - dy} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+          <line x1={x0 + dx} y1={y0 + bh - dy} x2={x0 + bw + dx} y2={y0 + bh - dy} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+        </g>
+      );
+    }
+
+    case 'hollow_cylinder': {
+      const rx = hw - 2;
+      const irx = rx * 0.56;
+      const ry = Math.max(5, Math.min(11, h * 0.14));
+      const iry = ry * 0.56;
+      const topY = -hh + ry + 1;
+      const botY = hh - ry - 1;
+      return (
+        <g stroke={stroke}>
+          <path d={`M ${-rx} ${topY} L ${-rx} ${botY} A ${rx} ${ry} 0 0 0 ${rx} ${botY} L ${rx} ${topY}`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <ellipse cx={0} cy={topY} rx={rx} ry={ry} fill={fill} strokeWidth={strokeWidth} />
+          <ellipse cx={0} cy={topY} rx={irx} ry={iry} fill="none" strokeWidth={strokeWidth * 0.85} />
+          <line x1={-irx} y1={topY} x2={-irx} y2={botY} strokeWidth={strokeWidth * 0.6} strokeDasharray="3 2.5" opacity={0.55} />
+          <line x1={irx} y1={topY} x2={irx} y2={botY} strokeWidth={strokeWidth * 0.6} strokeDasharray="3 2.5" opacity={0.55} />
+          <path d={`M ${-rx} ${botY} A ${rx} ${ry} 0 0 1 ${rx} ${botY}`} fill="none" strokeWidth={strokeWidth * 0.6} strokeDasharray="3 2.5" opacity={0.55} />
+        </g>
+      );
+    }
+
+    case 'hollow_cone': {
+      const rx = hw - 2;
+      const baseY = hh - 9;
+      const ry = Math.max(4, Math.min(10, h * 0.12));
+      const apexY = -hh + 2;
+      return (
+        <g stroke={stroke}>
+          <path d={`M 0 ${apexY} L ${rx} ${baseY} A ${rx} ${ry} 0 0 1 ${-rx} ${baseY} Z`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <path d={`M ${-rx} ${baseY} A ${rx} ${ry} 0 0 1 ${rx} ${baseY}`} fill="none" strokeWidth={strokeWidth * 0.7} strokeDasharray="3 2.5" opacity={0.75} />
+          <line x1={0} y1={apexY} x2={0} y2={baseY} strokeWidth={strokeWidth * 0.55} strokeDasharray="2.5 2.5" opacity={0.45} />
+        </g>
+      );
+    }
+
+    case 'frustum_cone': {
+      const rTop = hw * 0.52;
+      const rBot = hw - 2;
+      const topY = -hh + 9;
+      const botY = hh - 9;
+      const ryT = Math.max(3, rTop * 0.24);
+      const ryB = Math.max(4, rBot * 0.22);
+      return (
+        <g stroke={stroke}>
+          <path d={`M ${-rTop} ${topY} L ${-rBot} ${botY} A ${rBot} ${ryB} 0 0 0 ${rBot} ${botY} L ${rTop} ${topY}`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <ellipse cx={0} cy={topY} rx={rTop} ry={ryT} fill={fill} strokeWidth={strokeWidth} />
+          <path d={`M ${-rBot} ${botY} A ${rBot} ${ryB} 0 0 1 ${rBot} ${botY}`} fill="none" strokeWidth={strokeWidth * 0.6} strokeDasharray="3 2.5" opacity={0.6} />
+        </g>
+      );
+    }
+
+    case 'square_pyramid': {
+      const apex = `0,${-hh + 2}`;
+      const fl = `${-hw + 4},${hh - 4}`;
+      const fr = `${hw * 0.42},${hh - 4}`;
+      const br = `${hw - 4},${hh - 18}`;
+      return (
+        <g stroke={stroke} strokeLinejoin="round">
+          <polygon points={`${apex} ${fl} ${fr} ${br}`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <line x1={0} y1={-hh + 2} x2={hw * 0.42} y2={hh - 4} strokeWidth={strokeWidth} />
+          <line x1={-hw + 4} y1={hh - 4} x2={-hw * 0.42} y2={hh - 18} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+          <line x1={-hw * 0.42} y1={hh - 18} x2={hw - 4} y2={hh - 18} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+          <line x1={0} y1={-hh + 2} x2={-hw * 0.42} y2={hh - 18} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+        </g>
+      );
+    }
+
+    case 'tetrahedron_3d':
+      return (
+        <g stroke={stroke} strokeLinejoin="round">
+          <polygon points={`0,${-hh + 2} ${-hw + 4},${hh - 8} ${hw * 0.16},${hh - 2} ${hw - 4},${hh - 12}`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <line x1={0} y1={-hh + 2} x2={hw * 0.16} y2={hh - 2} strokeWidth={strokeWidth} />
+          <line x1={-hw + 4} y1={hh - 8} x2={hw - 4} y2={hh - 12} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.65} />
+        </g>
+      );
+
+    case 'triangular_prism_3d': {
+      const x1 = -hw + 3;
+      const dx = w * 0.42;
+      const dy = h * 0.24;
+      const a = `${x1},${hh - 3}`;
+      const b = `${x1 + w * 0.54},${hh - 3}`;
+      const c = `${x1 + w * 0.27},${-hh + dy + 2}`;
+      const b2 = `${x1 + w * 0.54 + dx},${hh - 3 - dy}`;
+      const c2 = `${x1 + w * 0.27 + dx},${-hh + 2}`;
+      return (
+        <g stroke={stroke} strokeLinejoin="round">
+          <polygon points={`${a} ${b} ${c}`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <polygon points={`${b} ${b2} ${c2} ${c}`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <line x1={x1} y1={hh - 3} x2={x1 + dx} y2={hh - 3 - dy} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+          <line x1={x1 + dx} y1={hh - 3 - dy} x2={x1 + w * 0.54 + dx} y2={hh - 3 - dy} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+          <line x1={x1 + dx} y1={hh - 3 - dy} x2={x1 + w * 0.27 + dx} y2={-hh + 2} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.6} />
+        </g>
+      );
+    }
+
+    case 'torus_3d':
+      return (
+        <g stroke={stroke}>
+          <ellipse cx={0} cy={0} rx={hw - 2} ry={hh - 2} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <path d={`M ${-hw * 0.44} ${-2} Q 0 ${hh * 0.42} ${hw * 0.44} ${-2}`} fill="none" strokeWidth={strokeWidth} />
+          <path d={`M ${-hw * 0.34} ${5} Q 0 ${-hh * 0.28} ${hw * 0.34} ${5}`} fill="none" strokeWidth={strokeWidth * 0.85} />
+        </g>
+      );
+
+    case 'ellipsoid_3d':
+      return (
+        <g stroke={stroke}>
+          <ellipse cx={0} cy={0} rx={hw - 2} ry={hh - 2} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <ellipse cx={0} cy={0} rx={hw - 2} ry={(hh - 2) * 0.32} fill="none" strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.65} />
+          <ellipse cx={0} cy={0} rx={(hw - 2) * 0.32} ry={hh - 2} fill="none" strokeWidth={strokeWidth * 0.6} strokeDasharray="3 2.5" opacity={0.55} />
+        </g>
+      );
+
+    case 'sphere_cavity':
+      return (
+        <g stroke={stroke}>
+          <circle cx={0} cy={0} r={r - 1} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <circle cx={r * 0.3} cy={-r * 0.08} r={Math.max(4, r * 0.36)} fill={isDark ? '#0f172a' : '#ffffff'} fillOpacity={0.94} strokeWidth={strokeWidth * 0.9} />
+          <circle cx={0} cy={0} r={1.6} fill={stroke} />
+          <circle cx={r * 0.3} cy={-r * 0.08} r={1.4} fill={stroke} />
+          <line x1={0} y1={0} x2={r * 0.3} y2={-r * 0.08} strokeWidth={0.9} strokeDasharray="2 2" />
+        </g>
+      );
+
+    case 'octahedron_3d':
+      return (
+        <g stroke={stroke} strokeLinejoin="round">
+          <polygon points={`0,${-hh + 2} ${hw - 4},0 0,${hh - 2} ${-hw + 4},0`} fill={fill} strokeWidth={strokeWidth} strokeDasharray={dash} />
+          <polyline points={`${-hw + 4},0 ${-hw * 0.16},${hh * 0.24} ${hw - 4},0`} fill="none" strokeWidth={strokeWidth} />
+          <line x1={0} y1={-hh + 2} x2={-hw * 0.16} y2={hh * 0.24} strokeWidth={strokeWidth} />
+          <line x1={0} y1={hh - 2} x2={-hw * 0.16} y2={hh * 0.24} strokeWidth={strokeWidth} />
+          <polyline points={`${-hw + 4},0 ${hw * 0.16},${-hh * 0.22} ${hw - 4},0`} fill="none" strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.55} />
+          <line x1={0} y1={-hh + 2} x2={hw * 0.16} y2={-hh * 0.22} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.55} />
+          <line x1={0} y1={hh - 2} x2={hw * 0.16} y2={-hh * 0.22} strokeWidth={strokeWidth * 0.65} strokeDasharray="3 2.5" opacity={0.55} />
+        </g>
+      );
+
+    // --- Mechanics & Fluids ---
+    case 'semicircle_plate':
+      return (
+        <path
+          d={`M ${-hw + 2} ${hh - 2} A ${hw - 2} ${h - 4} 0 0 1 ${hw - 2} ${hh - 2} Z`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          strokeDasharray={dash}
+        />
+      );
+
+    case 'semicircle_wire':
+      return (
+        <path
+          d={`M ${-hw + 2} ${hh - 2} A ${hw - 2} ${h - 4} 0 0 1 ${hw - 2} ${hh - 2}`}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={strokeWidth + 0.4}
+          strokeLinecap="round"
+          strokeDasharray={dash}
+        />
+      );
+
+    case 'quarter_circle':
+      return (
+        <path
+          d={`M ${-hw + 2} ${hh - 2} L ${-hw + 2} ${-hh + 2} A ${w - 4} ${h - 4} 0 0 1 ${hw - 2} ${hh - 2} Z`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+          strokeDasharray={dash}
+        />
+      );
+
+    case 'hinge_pin':
+      return (
+        <g stroke={stroke}>
+          <polygon points={`0,${-hh + 6} ${hw * 0.65},${hh - 6} ${-hw * 0.65},${hh - 6}`} fill={fill} strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <line x1={-hw + 2} y1={hh - 6} x2={hw - 2} y2={hh - 6} strokeWidth={strokeWidth} />
+          <circle cx={0} cy={-hh + 6} r={4} fill={fill} strokeWidth={strokeWidth} />
+          <circle cx={0} cy={-hh + 6} r={1.4} fill={stroke} />
+        </g>
+      );
+
+    case 'roller_support':
+      return (
+        <g stroke={stroke}>
+          <polygon points={`0,${-hh + 5} ${hw * 0.56},${hh - 13} ${-hw * 0.56},${hh - 13}`} fill={fill} strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <circle cx={-hw * 0.32} cy={hh - 8} r={4} fill={fill} strokeWidth={strokeWidth * 0.85} />
+          <circle cx={hw * 0.32} cy={hh - 8} r={4} fill={fill} strokeWidth={strokeWidth * 0.85} />
+          <line x1={-hw + 2} y1={hh - 3} x2={hw - 2} y2={hh - 3} strokeWidth={strokeWidth} />
+        </g>
+      );
+
+    case 'double_pulley': {
+      const pr = Math.min(hw * 0.34, hh * 0.22);
+      const cy = -hh + pr + 10;
+      return (
+        <g stroke={stroke}>
+          <line x1={-hw * 0.7} y1={-hh + 2} x2={hw * 0.7} y2={-hh + 2} strokeWidth={strokeWidth} />
+          <line x1={0} y1={-hh + 2} x2={0} y2={cy} strokeWidth={1.3} />
+          <circle cx={0} cy={cy} r={pr} fill={fill} strokeWidth={strokeWidth} />
+          <circle cx={0} cy={cy} r={1.8} fill={stroke} />
+          <line x1={-pr} y1={cy} x2={-pr} y2={hh * 0.36} strokeWidth={1.3} />
+          <line x1={pr} y1={cy} x2={pr} y2={hh * 0.6} strokeWidth={1.3} />
+          <rect x={-pr - 9} y={hh * 0.36} width={18} height={16} rx={2} fill={fill} strokeWidth={strokeWidth} />
+          <rect x={pr - 9} y={hh * 0.6} width={18} height={16} rx={2} fill={fill} strokeWidth={strokeWidth} />
+        </g>
+      );
+    }
+
+    case 'dashpot':
+      return (
+        <g stroke={stroke} fill="none" strokeWidth={strokeWidth}>
+          <line x1={-hw} y1={0} x2={-12} y2={0} />
+          <polyline points={`${-12},${-hh + 4} ${14},${-hh + 4} ${14},${hh - 4} ${-12},${hh - 4}`} />
+          <line x1={2} y1={-hh + 7} x2={2} y2={hh - 7} strokeWidth={strokeWidth + 0.6} />
+          <line x1={14} y1={0} x2={hw} y2={0} />
+        </g>
+      );
+
+    case 'beaker_fluid':
+      return (
+        <g stroke={stroke}>
+          <rect x={-hw + 4} y={-hh * 0.1} width={w - 8} height={hh * 1.1 - 3} fill={fill} stroke="none" />
+          <polyline points={`${-hw + 4},${-hh + 3} ${-hw + 4},${hh - 3} ${hw - 4},${hh - 3} ${hw - 4},${-hh + 3}`} fill="none" strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <line x1={-hw + 4} y1={-hh * 0.1} x2={hw - 4} y2={-hh * 0.1} strokeWidth={strokeWidth * 0.85} strokeDasharray="3 2" />
+        </g>
+      );
+
+    case 'piston_cylinder':
+      return (
+        <g stroke={stroke}>
+          <rect x={-hw + 4} y={-hh * 0.12} width={w - 8} height={hh * 1.12 - 3} fill={fill} stroke="none" />
+          <polyline points={`${-hw + 4},${-hh + 10} ${-hw + 4},${hh - 3} ${hw - 4},${hh - 3} ${hw - 4},${-hh + 10}`} fill="none" strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <rect x={-hw + 5} y={-hh * 0.12 - 7} width={w - 10} height={8} fill={fill} strokeWidth={strokeWidth} />
+          <line x1={0} y1={-hh * 0.12 - 7} x2={0} y2={-hh + 2} strokeWidth={strokeWidth + 1.2} />
+        </g>
+      );
+
+    case 'utube_manometer':
+      return (
+        <g stroke={stroke} fill="none">
+          <path d={`M ${-hw + 8} ${-hh + 4} L ${-hw + 8} ${hh * 0.4} A ${hw - 8} ${hh * 0.56} 0 0 0 ${hw - 8} ${hh * 0.4} L ${hw - 8} ${-hh + 4}`} strokeWidth={strokeWidth} strokeLinecap="round" />
+          <path d={`M ${-hw + 20} ${-hh + 4} L ${-hw + 20} ${hh * 0.36} A ${hw - 20} ${hh * 0.42} 0 0 0 ${hw - 20} ${hh * 0.36} L ${hw - 20} ${-hh + 4}`} strokeWidth={strokeWidth} strokeLinecap="round" />
+          <line x1={-hw + 8} y1={-hh * 0.05} x2={-hw + 20} y2={-hh * 0.05} strokeWidth={strokeWidth} />
+          <line x1={hw - 20} y1={-hh * 0.42} x2={hw - 8} y2={-hh * 0.42} strokeWidth={strokeWidth} />
+        </g>
+      );
+
+    case 'venturi_pipe':
+      return (
+        <g stroke={stroke}>
+          <path
+            d={`M ${-hw + 2} ${-hh + 4} L ${-hw * 0.35} ${-hh + 4} L ${-hw * 0.16} ${-hh * 0.36} L ${hw * 0.16} ${-hh * 0.36} L ${hw * 0.35} ${-hh + 4} L ${hw - 2} ${-hh + 4} L ${hw - 2} ${hh - 4} L ${hw * 0.35} ${hh - 4} L ${hw * 0.16} ${hh * 0.36} L ${-hw * 0.16} ${hh * 0.36} L ${-hw * 0.35} ${hh - 4} L ${-hw + 2} ${hh - 4} Z`}
+            fill={fill}
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
+          />
+          <line x1={-hw * 0.68} y1={0} x2={hw * 0.68} y2={0} strokeWidth={1.1} strokeDasharray="3 3" opacity={0.65} />
+        </g>
+      );
+
+    case 'projectile_arc':
+      return (
+        <g stroke={stroke} fill="none">
+          <line x1={-hw + 2} y1={hh - 4} x2={hw - 2} y2={hh - 4} strokeWidth={strokeWidth * 0.75} opacity={0.7} />
+          <path d={`M ${-hw + 6} ${hh - 4} Q 0 ${-hh * 1.9} ${hw - 6} ${hh - 4}`} strokeWidth={strokeWidth} strokeDasharray="4 3" />
+          <line x1={-hw + 6} y1={hh - 4} x2={-hw + 32} y2={-hh * 0.25} strokeWidth={strokeWidth} strokeLinecap="round" />
+          <polyline points={`${-hw + 24},${-hh * 0.18} ${-hw + 32},${-hh * 0.25} ${-hw + 32},${-hh * 0.05}`} strokeWidth={strokeWidth * 0.85} />
+        </g>
+      );
+
+    // --- Optics, EM & Modern ---
+    case 'optics_prism':
+      return (
+        <g stroke={stroke}>
+          <polygon points={`0,${-hh + 3} ${hw - 4},${hh - 4} ${-hw + 4},${hh - 4}`} fill={fill} strokeWidth={strokeWidth} strokeLinejoin="round" strokeDasharray={dash} />
+        </g>
+      );
+
+    case 'glass_slab':
+      return (
+        <rect x={-hw + 2} y={-hh + 2} width={w - 4} height={h - 4} rx={1.5} fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeDasharray={dash} />
+      );
+
+    case 'double_slit':
+      return (
+        <g stroke={stroke} strokeWidth={strokeWidth + 0.9} strokeLinecap="round">
+          <line x1={0} y1={-hh + 2} x2={0} y2={-hh * 0.42} />
+          <line x1={0} y1={-hh * 0.16} x2={0} y2={hh * 0.16} />
+          <line x1={0} y1={hh * 0.42} x2={0} y2={hh - 2} />
+        </g>
+      );
+
+    case 'single_slit':
+      return (
+        <g stroke={stroke} strokeWidth={strokeWidth + 0.9} strokeLinecap="round">
+          <line x1={0} y1={-hh + 2} x2={0} y2={-hh * 0.24} />
+          <line x1={0} y1={hh * 0.24} x2={0} y2={hh - 2} />
+        </g>
+      );
+
+    case 'solenoid_3d': {
+      const rx = 6;
+      const ry = hh - 4;
+      const turns = 6;
+      const xStart = -hw + 8;
+      const step = (w - 16) / turns;
+      return (
+        <g stroke={stroke} fill="none">
+          <rect x={xStart} y={-ry + 4} width={w - 16} height={(ry - 4) * 2} rx={4} fill={fill} strokeWidth={strokeWidth * 0.6} opacity={0.5} />
+          {Array.from({ length: turns }, (_, i) => (
+            <ellipse key={i} cx={xStart + (i + 0.5) * step} cy={0} rx={rx} ry={ry - 2} strokeWidth={strokeWidth * 0.9} />
+          ))}
+        </g>
+      );
+    }
+
+    case 'toroid_3d': {
+      const ro = r - 2;
+      const ri = Math.max(8, ro * 0.58);
+      return (
+        <g stroke={stroke} fill="none">
+          <circle cx={0} cy={0} r={ro} fill={fill} strokeWidth={strokeWidth} />
+          <circle cx={0} cy={0} r={ri} strokeWidth={strokeWidth} />
+          {Array.from({ length: 12 }, (_, i) => {
+            const a = (Math.PI * 2 * i) / 12;
+            return (
+              <line
+                key={i}
+                x1={Math.cos(a) * ri}
+                y1={Math.sin(a) * ri}
+                x2={Math.cos(a) * ro}
+                y2={Math.sin(a) * ro}
+                strokeWidth={1.1}
+              />
+            );
+          })}
+        </g>
+      );
+    }
+
+    case 'switch_key':
+      return (
+        <g stroke={stroke} strokeWidth={strokeWidth}>
+          <line x1={-hw} y1={hh * 0.25} x2={-12} y2={hh * 0.25} />
+          <line x1={12} y1={hh * 0.25} x2={hw} y2={hh * 0.25} />
+          <circle cx={-12} cy={hh * 0.25} r={3} fill={fill} />
+          <circle cx={12} cy={hh * 0.25} r={3} fill={fill} />
+          <line x1={-10} y1={hh * 0.12} x2={12} y2={-hh + 4} strokeLinecap="round" />
+        </g>
+      );
+
+    case 'diode':
+      return (
+        <g stroke={stroke} strokeWidth={strokeWidth}>
+          <line x1={-hw} y1={0} x2={-10} y2={0} />
+          <line x1={10} y1={0} x2={hw} y2={0} />
+          <polygon points={`-10,${-hh + 4} 10,0 -10,${hh - 4}`} fill={fill} strokeLinejoin="round" />
+          <line x1={10} y1={-hh + 4} x2={10} y2={hh - 4} strokeWidth={strokeWidth + 0.6} />
+        </g>
+      );
+
+    case 'ammeter':
+    case 'voltmeter':
+    case 'galvanometer': {
+      const sym = stampKey === 'ammeter' ? 'A' : stampKey === 'voltmeter' ? 'V' : 'G';
+      const cr = Math.min(hw * 0.56, hh - 2);
+      return (
+        <g stroke={stroke}>
+          <line x1={-hw} y1={0} x2={-cr} y2={0} strokeWidth={strokeWidth} />
+          <line x1={cr} y1={0} x2={hw} y2={0} strokeWidth={strokeWidth} />
+          <circle cx={0} cy={0} r={cr} fill={fill} strokeWidth={strokeWidth} />
+          <text x={0} y={0.5} fontSize={Math.max(10, cr * 0.9)} fontWeight={800} fill={stroke} stroke="none" textAnchor="middle" dominantBaseline="central">
+            {sym}
+          </text>
+        </g>
+      );
+    }
+
+    case 'bulb_lamp': {
+      const cr = Math.min(hw * 0.45, hh - 3);
+      return (
+        <g stroke={stroke} strokeWidth={strokeWidth}>
+          <line x1={-hw} y1={0} x2={-cr} y2={0} />
+          <line x1={cr} y1={0} x2={hw} y2={0} />
+          <circle cx={0} cy={0} r={cr} fill={fill} />
+          <line x1={-cr * 0.62} y1={-cr * 0.62} x2={cr * 0.62} y2={cr * 0.62} strokeWidth={strokeWidth * 0.85} />
+          <line x1={cr * 0.62} y1={-cr * 0.62} x2={-cr * 0.62} y2={cr * 0.62} strokeWidth={strokeWidth * 0.85} />
+        </g>
+      );
+    }
+
+    case 'earth_ground':
+      return (
+        <g stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round">
+          <line x1={0} y1={-hh + 2} x2={0} y2={2} />
+          <line x1={-hw + 3} y1={2} x2={hw - 3} y2={2} />
+          <line x1={-hw * 0.62} y1={9} x2={hw * 0.62} y2={9} />
+          <line x1={-hw * 0.3} y1={16} x2={hw * 0.3} y2={16} />
+        </g>
+      );
+
+    case 'bfield_in':
+      return (
+        <g stroke={stroke}>
+          <circle cx={0} cy={0} r={r - 1} fill={fill} strokeWidth={strokeWidth} />
+          <line x1={-r * 0.48} y1={-r * 0.48} x2={r * 0.48} y2={r * 0.48} strokeWidth={strokeWidth} strokeLinecap="round" />
+          <line x1={r * 0.48} y1={-r * 0.48} x2={-r * 0.48} y2={r * 0.48} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </g>
+      );
+
+    case 'bfield_out':
+      return (
+        <g stroke={stroke}>
+          <circle cx={0} cy={0} r={r - 1} fill={fill} strokeWidth={strokeWidth} />
+          <circle cx={0} cy={0} r={Math.max(2.5, r * 0.24)} fill={stroke} stroke="none" />
+        </g>
+      );
+
+    case 'bar_magnet':
+      return (
+        <g stroke={stroke}>
+          <rect x={-hw + 2} y={-hh + 2} width={w - 4} height={h - 4} rx={2} fill={fill} strokeWidth={strokeWidth} />
+          <line x1={0} y1={-hh + 2} x2={0} y2={hh - 2} strokeWidth={strokeWidth} />
+          <text x={-hw * 0.5} y={0.5} fontSize={10} fontWeight={800} fill={stroke} stroke="none" textAnchor="middle" dominantBaseline="central">N</text>
+          <text x={hw * 0.5} y={0.5} fontSize={10} fontWeight={800} fill={stroke} stroke="none" textAnchor="middle" dominantBaseline="central">S</text>
+        </g>
+      );
+
+    // --- Waves & Thermo ---
+    case 'sine_wave':
+      return (
+        <g stroke={stroke} fill="none">
+          <line x1={-hw + 2} y1={0} x2={hw - 2} y2={0} strokeWidth={0.9} strokeDasharray="3 2.5" opacity={0.55} />
+          <path
+            d={`M ${-hw + 4} 0 Q ${-hw * 0.5} ${-hh * 1.45} 0 0 T ${hw - 4} 0`}
+            strokeWidth={strokeWidth + 0.2}
+            strokeLinecap="round"
+          />
+        </g>
+      );
+
+    case 'standing_wave':
+      return (
+        <g stroke={stroke} fill="none">
+          <line x1={-hw + 2} y1={0} x2={hw - 2} y2={0} strokeWidth={0.8} strokeDasharray="2.5 2.5" opacity={0.5} />
+          <path d={`M ${-hw + 4} 0 Q ${-hw * 0.5} ${-hh * 1.35} 0 0 T ${hw - 4} 0`} strokeWidth={strokeWidth} />
+          <path d={`M ${-hw + 4} 0 Q ${-hw * 0.5} ${hh * 1.35} 0 0 T ${hw - 4} 0`} strokeWidth={strokeWidth * 0.8} strokeDasharray="3 2" opacity={0.8} />
+          <circle cx={-hw + 4} cy={0} r={2} fill={stroke} stroke="none" />
+          <circle cx={0} cy={0} r={2} fill={stroke} stroke="none" />
+          <circle cx={hw - 4} cy={0} r={2} fill={stroke} stroke="none" />
+        </g>
+      );
+
+    case 'organ_pipe_closed':
+      return (
+        <g stroke={stroke} fill="none">
+          <polyline points={`${hw - 3},${-hh + 3} ${-hw + 3},${-hh + 3} ${-hw + 3},${hh - 3} ${hw - 3},${hh - 3}`} strokeWidth={strokeWidth} />
+          <path d={`M ${-hw + 3} 0 Q 0 ${-hh * 0.72} ${hw - 3} ${-hh + 6}`} strokeWidth={1.3} strokeDasharray="3 2" />
+          <path d={`M ${-hw + 3} 0 Q 0 ${hh * 0.72} ${hw - 3} ${hh - 6}`} strokeWidth={1.3} strokeDasharray="3 2" />
+        </g>
+      );
+
+    case 'organ_pipe_open':
+      return (
+        <g stroke={stroke} fill="none">
+          <line x1={-hw + 3} y1={-hh + 3} x2={hw - 3} y2={-hh + 3} strokeWidth={strokeWidth} />
+          <line x1={-hw + 3} y1={hh - 3} x2={hw - 3} y2={hh - 3} strokeWidth={strokeWidth} />
+          <path d={`M ${-hw + 3} ${-hh + 6} Q 0 ${hh * 0.85} ${hw - 3} ${-hh + 6}`} strokeWidth={1.3} strokeDasharray="3 2" />
+          <path d={`M ${-hw + 3} ${hh - 6} Q 0 ${-hh * 0.85} ${hw - 3} ${hh - 6}`} strokeWidth={1.3} strokeDasharray="3 2" />
+        </g>
+      );
+
+    case 'pv_cycle':
+      return (
+        <g stroke={stroke}>
+          <polyline points={`${-hw + 8},${-hh + 4} ${-hw + 8},${hh - 8} ${hw - 4},${hh - 8}`} fill="none" strokeWidth={1.2} />
+          <path
+            d={`M ${-hw * 0.45} ${-hh * 0.48} Q ${hw * 0.1} ${-hh * 0.35} ${hw * 0.62} ${-hh * 0.1} L ${hw * 0.5} ${hh * 0.42} Q ${-hw * 0.08} ${hh * 0.28} ${-hw * 0.56} ${hh * 0.08} Z`}
+            fill={fill}
+            strokeWidth={strokeWidth}
+            strokeLinejoin="round"
+          />
+          <text x={-hw + 2} y={-hh + 11} fontSize={7.5} fontWeight={700} fill={stroke} stroke="none">P</text>
+          <text x={hw - 8} y={hh - 1} fontSize={7.5} fontWeight={700} fill={stroke} stroke="none">V</text>
+        </g>
+      );
+
+    case 'heat_engine':
+      return (
+        <g stroke={stroke}>
+          <rect x={-hw + 4} y={-hh + 2} width={w - 8} height={18} rx={2} fill={fill} strokeWidth={strokeWidth} />
+          <circle cx={0} cy={0} r={14} fill={fill} strokeWidth={strokeWidth} />
+          <rect x={-hw + 4} y={hh - 20} width={w - 8} height={18} rx={2} fill={fill} strokeWidth={strokeWidth} />
+          <line x1={0} y1={-hh + 20} x2={0} y2={-14} strokeWidth={1.4} />
+          <line x1={0} y1={14} x2={0} y2={hh - 20} strokeWidth={1.4} />
+          <line x1={14} y1={0} x2={hw - 2} y2={0} strokeWidth={1.4} />
+          <text x={0} y={-hh + 11} fontSize={7.5} fontWeight={700} fill={stroke} stroke="none" textAnchor="middle" dominantBaseline="central">TH</text>
+          <text x={0} y={0} fontSize={8} fontWeight={800} fill={stroke} stroke="none" textAnchor="middle" dominantBaseline="central">E</text>
+          <text x={0} y={hh - 11} fontSize={7.5} fontWeight={700} fill={stroke} stroke="none" textAnchor="middle" dominantBaseline="central">TC</text>
+        </g>
+      );
+
+    // --- Maths & Geometry ---
+    case 'hyperbola':
+      return (
+        <g stroke={stroke} fill="none">
+          <line x1={-hw + 4} y1={-hh + 4} x2={hw - 4} y2={hh - 4} strokeWidth={0.9} strokeDasharray="3 2.5" opacity={0.5} />
+          <line x1={-hw + 4} y1={hh - 4} x2={hw - 4} y2={-hh + 4} strokeWidth={0.9} strokeDasharray="3 2.5" opacity={0.5} />
+          <path d={`M ${-hw + 6} ${-hh + 12} Q ${-hw * 0.1} 0 ${-hw + 6} ${hh - 12}`} strokeWidth={strokeWidth} strokeLinecap="round" />
+          <path d={`M ${hw - 6} ${-hh + 12} Q ${hw * 0.1} 0 ${hw - 6} ${hh - 12}`} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </g>
+      );
+
+    case 'rect_hyperbola':
+      return (
+        <g stroke={stroke} fill="none">
+          <line x1={-hw + 4} y1={0} x2={hw - 4} y2={0} strokeWidth={0.9} opacity={0.5} />
+          <line x1={0} y1={-hh + 4} x2={0} y2={hh - 4} strokeWidth={0.9} opacity={0.5} />
+          <path d={`M ${8} ${-hh + 5} Q ${14} ${-14} ${hw - 5} ${-8}`} strokeWidth={strokeWidth} strokeLinecap="round" />
+          <path d={`M ${-8} ${hh - 5} Q ${-14} ${14} ${-hw + 5} ${8}`} strokeWidth={strokeWidth} strokeLinecap="round" />
+        </g>
+      );
+
+    case 'axes_3d':
+      return (
+        <g stroke={stroke} fill="none" strokeWidth={strokeWidth * 0.9} strokeLinecap="round">
+          <line x1={0} y1={0} x2={0} y2={-hh + 6} />
+          <line x1={0} y1={0} x2={hw - 6} y2={0} />
+          <line x1={0} y1={0} x2={-hw * 0.62} y2={hh * 0.66} />
+          <text x={5} y={-hh + 11} fontSize={8.5} fontStyle="italic" fontWeight={700} fill={stroke} stroke="none">z</text>
+          <text x={hw - 8} y={-5} fontSize={8.5} fontStyle="italic" fontWeight={700} fill={stroke} stroke="none">y</text>
+          <text x={-hw * 0.72} y={hh * 0.78} fontSize={8.5} fontStyle="italic" fontWeight={700} fill={stroke} stroke="none">x</text>
+        </g>
+      );
+
+    case 'plane_3d':
+      return (
+        <g stroke={stroke}>
+          <polygon points={`${-hw + 14},${-hh + 6} ${hw - 4},${-hh + 6} ${hw - 14},${hh - 6} ${-hw + 4},${hh - 6}`} fill={fill} strokeWidth={strokeWidth} strokeLinejoin="round" />
+          <line x1={0} y1={0} x2={0} y2={-hh - 4} strokeWidth={1.3} strokeLinecap="round" />
+          <polyline points={`-3,${-hh + 1} 0,${-hh - 4} 3,${-hh + 1}`} fill="none" strokeWidth={1.1} />
+        </g>
+      );
+
+    case 'sector_2d':
+      return (
+        <path
+          d={`M ${-hw + 4} ${hh - 4} L ${hw - 4} ${hh - 4} A ${w - 8} ${h - 8} 0 0 0 ${-hw * 0.1} ${-hh + 4} Z`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+        />
+      );
+
+    case 'parallelogram':
+      return (
+        <polygon
+          points={`${-hw + 16},${-hh + 3} ${hw - 3},${-hh + 3} ${hw - 16},${hh - 3} ${-hw + 3},${hh - 3}`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+          strokeDasharray={dash}
+        />
+      );
+
+    case 'trapezium':
+      return (
+        <polygon
+          points={`${-hw * 0.56},${-hh + 3} ${hw * 0.56},${-hh + 3} ${hw - 3},${hh - 3} ${-hw + 3},${hh - 3}`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+          strokeDasharray={dash}
+        />
+      );
+
+    case 'rhombus':
+      return (
+        <g stroke={stroke}>
+          <polygon points={`0,${-hh + 3} ${hw - 3},0 0,${hh - 3} ${-hw + 3},0`} fill={fill} strokeWidth={strokeWidth} strokeLinejoin="round" strokeDasharray={dash} />
+          <line x1={0} y1={-hh + 3} x2={0} y2={hh - 3} strokeWidth={0.9} strokeDasharray="3 2.5" opacity={0.55} />
+          <line x1={-hw + 3} y1={0} x2={hw - 3} y2={0} strokeWidth={0.9} strokeDasharray="3 2.5" opacity={0.55} />
+        </g>
+      );
+
+    case 'venn_2':
+      return (
+        <g stroke={stroke}>
+          <circle cx={-hw * 0.28} cy={0} r={Math.min(hw * 0.55, hh - 3)} fill={fill} strokeWidth={strokeWidth} />
+          <circle cx={hw * 0.28} cy={0} r={Math.min(hw * 0.55, hh - 3)} fill={fill} strokeWidth={strokeWidth} />
+        </g>
+      );
+
+    case 'venn_3': {
+      const vr = Math.min(hw, hh) * 0.55;
+      return (
+        <g stroke={stroke}>
+          <circle cx={-vr * 0.58} cy={vr * 0.36} r={vr} fill={fill} strokeWidth={strokeWidth} />
+          <circle cx={vr * 0.58} cy={vr * 0.36} r={vr} fill={fill} strokeWidth={strokeWidth} />
+          <circle cx={0} cy={-vr * 0.58} r={vr} fill={fill} strokeWidth={strokeWidth} />
+        </g>
+      );
+    }
+
+    case 'number_line':
+      return (
+        <g stroke={stroke} fill="none">
+          <line x1={-hw + 2} y1={4} x2={hw - 2} y2={4} strokeWidth={1.2} />
+          <path d={`M ${-hw + 6} ${hh - 4} Q ${-hw * 0.55} ${-hh + 2} ${-hw * 0.25} 4 T ${hw * 0.25} 4 T ${hw - 6} ${-hh + 6}`} strokeWidth={strokeWidth} strokeLinecap="round" />
+          <circle cx={-hw * 0.25} cy={4} r={2} fill={stroke} stroke="none" />
+          <circle cx={hw * 0.25} cy={4} r={2} fill={stroke} stroke="none" />
+          <text x={-hw * 0.5} y={-hh + 10} fontSize={8} fontWeight={800} fill={stroke} stroke="none" textAnchor="middle">+</text>
+          <text x={0} y={hh - 2} fontSize={9} fontWeight={800} fill={stroke} stroke="none" textAnchor="middle">−</text>
+          <text x={hw * 0.55} y={-hh + 10} fontSize={8} fontWeight={800} fill={stroke} stroke="none" textAnchor="middle">+</text>
+        </g>
+      );
+
+    case 'area_under_curve':
+      return (
+        <g stroke={stroke}>
+          <path d={`M ${-hw * 0.45} ${hh - 8} L ${-hw * 0.45} ${hh * 0.08} Q ${0} ${-hh * 1.15} ${hw * 0.58} ${hh * 0.12} L ${hw * 0.58} ${hh - 8} Z`} fill={fill} stroke="none" />
+          <polyline points={`${-hw + 6},${-hh + 4} ${-hw + 6},${hh - 8} ${hw - 4},${hh - 8}`} fill="none" strokeWidth={1.2} />
+          <path d={`M ${-hw * 0.72} ${hh * 0.28} Q ${0} ${-hh * 1.25} ${hw - 8} ${hh * 0.26}`} fill="none" strokeWidth={strokeWidth} strokeLinecap="round" />
+          <line x1={-hw * 0.45} y1={hh * 0.08} x2={-hw * 0.45} y2={hh - 8} strokeWidth={1.1} strokeDasharray="3 2" />
+          <line x1={hw * 0.58} y1={hh * 0.12} x2={hw * 0.58} y2={hh - 8} strokeWidth={1.1} strokeDasharray="3 2" />
+        </g>
+      );
+
+    // --- Chemistry ---
+    case 'chair_cyclohexane':
+      return (
+        <polyline
+          points={`${-hw + 4},${hh * 0.22} ${-hw * 0.36},${-hh + 4} ${hw * 0.28},${hh * 0.15} ${hw - 4},${-hh * 0.24} ${hw * 0.34},${hh - 4} ${-hw * 0.32},${-hh * 0.1} ${-hw + 4},${hh * 0.22}`}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+        />
+      );
+
+    case 'boat_cyclohexane':
+      return (
+        <polyline
+          points={`${-hw + 4},${-hh + 6} ${-hw * 0.46},${hh - 5} ${hw * 0.46},${hh - 5} ${hw - 4},${-hh + 6} ${hw * 0.28},${hh * 0.15} ${-hw * 0.28},${hh * 0.15} ${-hw + 4},${-hh + 6}`}
+          fill="none"
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+        />
+      );
+
+    case 'newman_proj': {
+      const nr = r * 0.62;
+      return (
+        <g stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round">
+          <circle cx={0} cy={0} r={nr} fill="none" />
+          <line x1={0} y1={0} x2={0} y2={-r + 2} />
+          <line x1={0} y1={0} x2={-r * 0.82} y2={r * 0.48} />
+          <line x1={0} y1={0} x2={r * 0.82} y2={r * 0.48} />
+          <line x1={0} y1={nr} x2={0} y2={r - 1} />
+          <line x1={nr * 0.86} y1={-nr * 0.5} x2={r * 0.86} y2={-r * 0.5} />
+          <line x1={-nr * 0.86} y1={-nr * 0.5} x2={-r * 0.86} y2={-r * 0.5} />
+        </g>
+      );
+    }
+
+    case 'fischer_cross':
+      return (
+        <g stroke={stroke} strokeWidth={strokeWidth} strokeLinecap="round">
+          <line x1={0} y1={-hh + 4} x2={0} y2={hh - 4} />
+          <line x1={-hw + 4} y1={0} x2={hw - 4} y2={0} />
+          <circle cx={0} cy={0} r={2} fill={stroke} stroke="none" />
+        </g>
+      );
+
+    case 'tetrahedral_chem':
+      return (
+        <g stroke={stroke} strokeLinecap="round">
+          <line x1={0} y1={0} x2={0} y2={-hh + 4} strokeWidth={strokeWidth} />
+          <line x1={0} y1={0} x2={-hw * 0.82} y2={hh * 0.46} strokeWidth={strokeWidth} />
+          <polygon points={`0,0 ${hw * 0.72},${hh * 0.62} ${hw * 0.5},${hh * 0.8}`} fill={stroke} stroke="none" />
+          <line x1={0} y1={0} x2={hw * 0.68} y2={hh * 0.14} strokeWidth={strokeWidth * 0.9} strokeDasharray="2.5 2.5" />
+          <circle cx={0} cy={0} r={2.2} fill={stroke} stroke="none" />
+        </g>
+      );
+
+    case 'trig_bipyramid':
+      return (
+        <g stroke={stroke} strokeLinecap="round">
+          <line x1={0} y1={0} x2={0} y2={-hh + 4} strokeWidth={strokeWidth} />
+          <line x1={0} y1={0} x2={0} y2={hh - 4} strokeWidth={strokeWidth} />
+          <line x1={0} y1={0} x2={-hw + 6} y2={0} strokeWidth={strokeWidth} />
+          <polygon points={`0,0 ${hw - 6},${-hh * 0.18} ${hw - 6},${-hh * 0.02}`} fill={stroke} stroke="none" />
+          <line x1={0} y1={0} x2={hw * 0.68} y2={hh * 0.34} strokeWidth={strokeWidth * 0.9} strokeDasharray="2.5 2.5" />
+          <circle cx={0} cy={0} r={2.4} fill={stroke} stroke="none" />
+        </g>
+      );
+
+    case 'octahedral_chem':
+      return (
+        <g stroke={stroke} strokeLinecap="round">
+          <line x1={0} y1={0} x2={0} y2={-hh + 4} strokeWidth={strokeWidth} />
+          <line x1={0} y1={0} x2={0} y2={hh - 4} strokeWidth={strokeWidth} />
+          <line x1={0} y1={0} x2={-hw + 6} y2={hh * 0.28} strokeWidth={strokeWidth} />
+          <line x1={0} y1={0} x2={hw - 6} y2={hh * 0.28} strokeWidth={strokeWidth} />
+          <line x1={0} y1={0} x2={-hw * 0.68} y2={-hh * 0.26} strokeWidth={strokeWidth * 0.9} strokeDasharray="2.5 2.5" />
+          <line x1={0} y1={0} x2={hw * 0.68} y2={-hh * 0.26} strokeWidth={strokeWidth * 0.9} strokeDasharray="2.5 2.5" />
+          <circle cx={0} cy={0} r={2.6} fill={stroke} stroke="none" />
+        </g>
+      );
+
+    case 'orbital_d':
+      return (
+        <g stroke={stroke} strokeWidth={strokeWidth}>
+          <ellipse cx={-r * 0.42} cy={-r * 0.42} rx={r * 0.46} ry={r * 0.26} transform={`rotate(45 ${-r * 0.42} ${-r * 0.42})`} fill={fill} />
+          <ellipse cx={r * 0.42} cy={r * 0.42} rx={r * 0.46} ry={r * 0.26} transform={`rotate(45 ${r * 0.42} ${r * 0.42})`} fill={fill} />
+          <ellipse cx={r * 0.42} cy={-r * 0.42} rx={r * 0.46} ry={r * 0.26} transform={`rotate(-45 ${r * 0.42} ${-r * 0.42})`} fill="none" />
+          <ellipse cx={-r * 0.42} cy={r * 0.42} rx={r * 0.46} ry={r * 0.26} transform={`rotate(-45 ${-r * 0.42} ${r * 0.42})`} fill="none" />
+        </g>
+      );
+
+    case 'unit_cell_bcc': {
+      const s = Math.min(w, h) * 0.6;
+      const dx = s * 0.34;
+      const dy = s * 0.26;
+      const x0 = -s / 2 - dx / 2;
+      const y0 = -s / 2 + dy / 2;
+      const corners: Array<[number, number]> = [
+        [x0, y0], [x0 + s, y0], [x0, y0 + s], [x0 + s, y0 + s],
+        [x0 + dx, y0 - dy], [x0 + s + dx, y0 - dy], [x0 + dx, y0 + s - dy], [x0 + s + dx, y0 + s - dy],
+      ];
+      return (
+        <g stroke={stroke}>
+          <rect x={x0} y={y0} width={s} height={s} fill="none" strokeWidth={strokeWidth * 0.85} />
+          <rect x={x0 + dx} y={y0 - dy} width={s} height={s} fill="none" strokeWidth={strokeWidth * 0.65} strokeDasharray="2.5 2.5" opacity={0.65} />
+          <line x1={x0} y1={y0} x2={x0 + dx} y2={y0 - dy} strokeWidth={strokeWidth * 0.8} />
+          <line x1={x0 + s} y1={y0} x2={x0 + s + dx} y2={y0 - dy} strokeWidth={strokeWidth * 0.8} />
+          <line x1={x0 + s} y1={y0 + s} x2={x0 + s + dx} y2={y0 + s - dy} strokeWidth={strokeWidth * 0.8} />
+          <line x1={x0} y1={y0 + s} x2={x0 + dx} y2={y0 + s - dy} strokeWidth={strokeWidth * 0.6} strokeDasharray="2.5 2.5" opacity={0.6} />
+          {corners.map(([cx, cy], i) => (
+            <circle key={i} cx={cx} cy={cy} r={3.2} fill={stroke} stroke="none" />
+          ))}
+          <circle cx={0} cy={0} r={4.8} fill={fill} strokeWidth={strokeWidth} />
+          <circle cx={0} cy={0} r={2} fill={stroke} stroke="none" />
+        </g>
+      );
+    }
+
+    case 'galvanic_cell':
+      return (
+        <g stroke={stroke}>
+          <rect x={-hw + 4} y={0} width={w * 0.34} height={hh - 4} fill={fill} stroke="none" />
+          <rect x={hw - 4 - w * 0.34} y={0} width={w * 0.34} height={hh - 4} fill={fill} stroke="none" />
+          <polyline points={`${-hw + 4},${-hh * 0.3} ${-hw + 4},${hh - 4} ${-hw + 4 + w * 0.34},${hh - 4} ${-hw + 4 + w * 0.34},${-hh * 0.3}`} fill="none" strokeWidth={strokeWidth} />
+          <polyline points={`${hw - 4 - w * 0.34},${-hh * 0.3} ${hw - 4 - w * 0.34},${hh - 4} ${hw - 4},${hh - 4} ${hw - 4},${-hh * 0.3}`} fill="none" strokeWidth={strokeWidth} />
+          {/* Electrodes */}
+          <rect x={-hw + 12} y={-hh * 0.42} width={6} height={hh * 1.15} fill="none" strokeWidth={strokeWidth} />
+          <rect x={hw - 18} y={-hh * 0.42} width={6} height={hh * 1.15} fill="none" strokeWidth={strokeWidth} />
+          {/* Salt bridge */}
+          <path d={`M ${-hw * 0.38} ${hh * 0.25} L ${-hw * 0.38} ${-hh * 0.48} L ${hw * 0.38} ${-hh * 0.48} L ${hw * 0.38} ${hh * 0.25}`} fill="none" strokeWidth={4.5} opacity={0.45} />
+          <path d={`M ${-hw * 0.38} ${hh * 0.25} L ${-hw * 0.38} ${-hh * 0.48} L ${hw * 0.38} ${-hh * 0.48} L ${hw * 0.38} ${hh * 0.25}`} fill="none" strokeWidth={1.1} />
+          {/* External wire */}
+          <polyline points={`${-hw + 15},${-hh * 0.42} ${-hw + 15},${-hh + 4} ${hw - 15},${-hh + 4} ${hw - 15},${-hh * 0.42}`} fill="none" strokeWidth={1.2} />
+        </g>
+      );
+
+    // --- Basics ---
+    case 'diamond':
+      return (
+        <polygon
+          points={`0,${-hh + 2} ${hw - 2},0 0,${hh - 2} ${-hw + 2},0`}
+          fill={fill}
+          stroke={stroke}
+          strokeWidth={strokeWidth}
+          strokeLinejoin="round"
+          strokeDasharray={dash}
+        />
+      );
+
+    case 'pentagon': {
+      const pts: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const a = (Math.PI * 2 * i) / 5 - Math.PI / 2;
+        pts.push(`${(Math.cos(a) * (r - 2)).toFixed(1)},${(Math.sin(a) * (r - 2)).toFixed(1)}`);
+      }
+      return <polygon points={pts.join(' ')} fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinejoin="round" strokeDasharray={dash} />;
+    }
+
+    case 'hexagon': {
+      const pts: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        const a = (Math.PI / 3) * i;
+        pts.push(`${(Math.cos(a) * (r - 2)).toFixed(1)},${(Math.sin(a) * (r - 2)).toFixed(1)}`);
+      }
+      return <polygon points={pts.join(' ')} fill={fill} stroke={stroke} strokeWidth={strokeWidth} strokeLinejoin="round" strokeDasharray={dash} />;
+    }
+
     default:
       return null;
   }
@@ -864,7 +1705,7 @@ export function StampThumbnail({
         </pattern>
       </defs>
       <g transform="translate(32, 22)">
-        <StampGlyph stampKey={stampKey} w={44} h={30} stroke={stroke} fill={resolvedFill} strokeWidth={1.7} />
+        <StampGlyph stampKey={stampKey} w={44} h={30} stroke={stroke} fill={resolvedFill} strokeWidth={1.7} isDark={isDark} />
       </g>
     </svg>
   );
@@ -922,6 +1763,7 @@ export function DiagramSvg({
           fill={resolvedFill}
           strokeWidth={isSelected ? 2.1 : 1.8}
           dash={dash}
+          isDark={isDark}
         />
       );
       if (stampEl.er && stampEl.er.length > 0) {

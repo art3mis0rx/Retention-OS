@@ -10,22 +10,37 @@ export type DiagramFill = 'none' | 'tint' | 'hatch';
 
 export type StampCategory =
   | 'All'
+  | '3D Solids'
   | 'Mechanics'
   | 'Optics & EM'
+  | 'Waves & Thermo'
   | 'Maths'
   | 'Chemistry'
   | 'Basics';
 
 export type StampKey =
-  // Mechanics & COM
+  // 3D Solids (new + existing 3D)
   | 'hollow_sphere'
   | 'solid_sphere'
   | 'hollow_hemi'
   | 'solid_hemi'
-  | 'disc_wheel'
-  | 'ring_annulus'
   | 'cylinder'
   | 'solid_cone'
+  | 'cube_3d'
+  | 'cuboid_3d'
+  | 'hollow_cylinder'
+  | 'hollow_cone'
+  | 'frustum_cone'
+  | 'square_pyramid'
+  | 'tetrahedron_3d'
+  | 'triangular_prism_3d'
+  | 'torus_3d'
+  | 'ellipsoid_3d'
+  | 'sphere_cavity'
+  | 'octahedron_3d'
+  // Mechanics & Fluids
+  | 'disc_wheel'
+  | 'ring_annulus'
   | 'rod_bar'
   | 'com_dot'
   | 'wedge_incline'
@@ -34,7 +49,19 @@ export type StampKey =
   | 'block_mass'
   | 'pendulum'
   | 'ground_hatch'
-  // Optics & Electricity
+  | 'semicircle_plate'
+  | 'semicircle_wire'
+  | 'quarter_circle'
+  | 'hinge_pin'
+  | 'roller_support'
+  | 'double_pulley'
+  | 'dashpot'
+  | 'beaker_fluid'
+  | 'piston_cylinder'
+  | 'utube_manometer'
+  | 'venturi_pipe'
+  | 'projectile_arc'
+  // Optics, EM & Modern
   | 'concave_mirror'
   | 'convex_mirror'
   | 'convex_lens'
@@ -45,6 +72,29 @@ export type StampKey =
   | 'inductor'
   | 'charge_pos'
   | 'charge_neg'
+  | 'optics_prism'
+  | 'glass_slab'
+  | 'double_slit'
+  | 'single_slit'
+  | 'solenoid_3d'
+  | 'toroid_3d'
+  | 'switch_key'
+  | 'diode'
+  | 'ammeter'
+  | 'voltmeter'
+  | 'galvanometer'
+  | 'bulb_lamp'
+  | 'earth_ground'
+  | 'bfield_in'
+  | 'bfield_out'
+  | 'bar_magnet'
+  // Waves & Thermo
+  | 'sine_wave'
+  | 'standing_wave'
+  | 'organ_pipe_closed'
+  | 'organ_pipe_open'
+  | 'pv_cycle'
+  | 'heat_engine'
   // Maths & Geometry
   | 'circle'
   | 'concentric'
@@ -54,14 +104,39 @@ export type StampKey =
   | 'right_angle'
   | 'angle_arc'
   | 'tangent_circle'
+  | 'hyperbola'
+  | 'rect_hyperbola'
+  | 'axes_3d'
+  | 'plane_3d'
+  | 'sector_2d'
+  | 'parallelogram'
+  | 'trapezium'
+  | 'rhombus'
+  | 'venn_2'
+  | 'venn_3'
+  | 'number_line'
+  | 'area_under_curve'
   // Chemistry
   | 'benzene'
   | 'cyclohexane'
   | 'orbital_p'
   | 'energy_curve'
+  | 'chair_cyclohexane'
+  | 'boat_cyclohexane'
+  | 'newman_proj'
+  | 'fischer_cross'
+  | 'tetrahedral_chem'
+  | 'trig_bipyramid'
+  | 'octahedral_chem'
+  | 'orbital_d'
+  | 'unit_cell_bcc'
+  | 'galvanic_cell'
   // Basics
   | 'rect'
-  | 'triangle';
+  | 'triangle'
+  | 'diamond'
+  | 'pentagon'
+  | 'hexagon';
 
 export type DiagramStrokeStyle = 0 | 1 | 2; // 0: solid, 1: dashed, 2: dotted
 
@@ -236,8 +311,10 @@ export interface StampDefinition {
 
 export const STAMP_CATEGORIES: StampCategory[] = [
   'All',
+  '3D Solids',
   'Mechanics',
   'Optics & EM',
+  'Waves & Thermo',
   'Maths',
   'Chemistry',
   'Basics',
@@ -693,6 +770,794 @@ export const JEE_STAMPS: StampDefinition[] = [
     defaultColor: 'ink',
     supportsFill: true,
   },
+  // --- 3D Solids (12 new) ---
+  {
+    key: 'cube_3d',
+    label: 'Cube (3D)',
+    category: '3D Solids',
+    keywords: ['cube', '3d', 'box', 'gauss', 'flux', 'solid state', 'lattice', 'hexahedron', 'geometry'],
+    defaultW: 80,
+    defaultH: 80,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'cuboid_3d',
+    label: 'Cuboid (3D)',
+    category: '3D Solids',
+    keywords: ['cuboid', 'rectangular box', '3d', 'block', 'prism', 'brick', 'volume'],
+    defaultW: 96,
+    defaultH: 68,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'hollow_cylinder',
+    label: 'Hollow Cylinder (3D)',
+    category: '3D Solids',
+    keywords: ['hollow', 'cylinder', 'pipe', 'shell', 'tube', '3d', 'annular', 'moment of inertia'],
+    defaultW: 68,
+    defaultH: 88,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'hollow_cone',
+    label: 'Hollow Cone (3D)',
+    category: '3D Solids',
+    keywords: ['hollow', 'cone', 'shell', '3d', 'com', 'h/3', 'moment of inertia'],
+    defaultW: 78,
+    defaultH: 84,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'frustum_cone',
+    label: 'Frustum of Cone (3D)',
+    category: '3D Solids',
+    keywords: ['frustum', 'truncated', 'cone', 'bucket', '3d', 'mensuration', 'resistance'],
+    defaultW: 84,
+    defaultH: 76,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'square_pyramid',
+    label: 'Square Pyramid (3D)',
+    category: '3D Solids',
+    keywords: ['pyramid', 'square pyramid', '3d', 'apex', 'base', 'flux', 'solid geometry'],
+    defaultW: 84,
+    defaultH: 84,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'tetrahedron_3d',
+    label: 'Tetrahedron (3D)',
+    category: '3D Solids',
+    keywords: ['tetrahedron', 'triangular pyramid', '3d', 'vectors', 'volume', 'sp3', 'ch4'],
+    defaultW: 82,
+    defaultH: 80,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'triangular_prism_3d',
+    label: 'Triangular Prism (3D)',
+    category: '3D Solids',
+    keywords: ['triangular prism', 'prism', '3d', 'wedge', 'optics', 'solid geometry'],
+    defaultW: 92,
+    defaultH: 72,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'torus_3d',
+    label: 'Torus / Ring (3D)',
+    category: '3D Solids',
+    keywords: ['torus', 'ring', 'doughnut', 'donut', '3d', 'toroid', 'pappus'],
+    defaultW: 92,
+    defaultH: 58,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'ellipsoid_3d',
+    label: 'Ellipsoid (3D)',
+    category: '3D Solids',
+    keywords: ['ellipsoid', 'spheroid', 'oval', '3d', 'surface', 'gravitation'],
+    defaultW: 96,
+    defaultH: 60,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'sphere_cavity',
+    label: 'Sphere with Cavity (3D)',
+    category: '3D Solids',
+    keywords: ['cavity', 'sphere', 'hollow inside', 'gravitation', 'electrostatics', 'negative mass', 'com', '3d'],
+    defaultW: 86,
+    defaultH: 86,
+    defaultFill: 'hatch',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'octahedron_3d',
+    label: 'Octahedron (3D)',
+    category: '3D Solids',
+    keywords: ['octahedron', 'bipyramid', '3d', 'solid', 'geometry', 'crystal'],
+    defaultW: 78,
+    defaultH: 88,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  // --- Mechanics & Fluids (12 new) ---
+  {
+    key: 'semicircle_plate',
+    label: 'Semicircular Plate',
+    category: 'Mechanics',
+    keywords: ['semicircle', 'semicircular', 'plate', 'disc', 'com', '4r/3pi', 'centre of mass'],
+    defaultW: 96,
+    defaultH: 52,
+    defaultFill: 'hatch',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'semicircle_wire',
+    label: 'Semicircular Arc / Wire',
+    category: 'Mechanics',
+    keywords: ['semicircle', 'arc', 'wire', 'ring', 'com', '2r/pi', 'electrostatics', 'field'],
+    defaultW: 96,
+    defaultH: 52,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'quarter_circle',
+    label: 'Quarter Circle',
+    category: 'Mechanics',
+    keywords: ['quarter', 'circle', 'quadrant', 'arc', 'com', 'sector', 'plate'],
+    defaultW: 68,
+    defaultH: 68,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'hinge_pin',
+    label: 'Hinge / Pivot',
+    category: 'Mechanics',
+    keywords: ['hinge', 'pivot', 'pin', 'support', 'torque', 'rotational', 'equilibrium'],
+    defaultW: 40,
+    defaultH: 36,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'roller_support',
+    label: 'Roller Support',
+    category: 'Mechanics',
+    keywords: ['roller', 'support', 'beam', 'normal', 'reaction', 'wheel'],
+    defaultW: 44,
+    defaultH: 36,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'double_pulley',
+    label: 'Atwood / Double Pulley',
+    category: 'Mechanics',
+    keywords: ['atwood', 'double pulley', 'pulley', 'blocks', 'tension', 'nlm', 'acceleration'],
+    defaultW: 64,
+    defaultH: 88,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'dashpot',
+    label: 'Damper / Dashpot',
+    category: 'Mechanics',
+    keywords: ['damper', 'dashpot', 'damped', 'shm', 'oscillation', 'friction', 'piston'],
+    defaultW: 84,
+    defaultH: 28,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'beaker_fluid',
+    label: 'Fluid Beaker / Tank',
+    category: 'Mechanics',
+    keywords: ['beaker', 'tank', 'fluid', 'liquid', 'water', 'buoyancy', 'archimedes', 'pressure', 'vessel'],
+    defaultW: 76,
+    defaultH: 84,
+    defaultFill: 'tint',
+    defaultColor: 'sky',
+    supportsFill: true,
+  },
+  {
+    key: 'piston_cylinder',
+    label: 'Piston-Cylinder',
+    category: 'Mechanics',
+    keywords: ['piston', 'cylinder', 'gas', 'thermo', 'thermodynamics', 'pressure', 'work', 'fluid'],
+    defaultW: 68,
+    defaultH: 88,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'utube_manometer',
+    label: 'U-Tube Manometer',
+    category: 'Mechanics',
+    keywords: ['u-tube', 'utube', 'manometer', 'mercury', 'pressure', 'rho g h', 'fluid'],
+    defaultW: 78,
+    defaultH: 84,
+    defaultFill: 'tint',
+    defaultColor: 'sky',
+    supportsFill: true,
+  },
+  {
+    key: 'venturi_pipe',
+    label: 'Venturi / Flow Pipe',
+    category: 'Mechanics',
+    keywords: ['venturi', 'pipe', 'bernoulli', 'continuity', 'flow', 'fluid', 'nozzle'],
+    defaultW: 120,
+    defaultH: 52,
+    defaultFill: 'tint',
+    defaultColor: 'sky',
+    supportsFill: true,
+  },
+  {
+    key: 'projectile_arc',
+    label: 'Projectile Path',
+    category: 'Mechanics',
+    keywords: ['projectile', 'trajectory', 'parabola', 'range', 'launch', 'kinematics', 'motion'],
+    defaultW: 124,
+    defaultH: 64,
+    defaultFill: 'none',
+    defaultColor: 'accent',
+    supportsFill: false,
+  },
+  // --- Optics, EM & Modern (16 new) ---
+  {
+    key: 'optics_prism',
+    label: 'Optics Prism (2D)',
+    category: 'Optics & EM',
+    keywords: ['prism', 'refraction', 'dispersion', 'deviation', 'optics', 'snell', 'tir'],
+    defaultW: 84,
+    defaultH: 72,
+    defaultFill: 'tint',
+    defaultColor: 'sky',
+    supportsFill: true,
+  },
+  {
+    key: 'glass_slab',
+    label: 'Glass Slab',
+    category: 'Optics & EM',
+    keywords: ['slab', 'glass', 'refraction', 'lateral shift', 'optics', 'medium', 'snell'],
+    defaultW: 96,
+    defaultH: 52,
+    defaultFill: 'tint',
+    defaultColor: 'sky',
+    supportsFill: true,
+  },
+  {
+    key: 'double_slit',
+    label: 'Double Slit (YDSE)',
+    category: 'Optics & EM',
+    keywords: ['ydse', 'double slit', 'interference', 'wave optics', 'young', 'fringes'],
+    defaultW: 28,
+    defaultH: 96,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'single_slit',
+    label: 'Single Slit (Diffraction)',
+    category: 'Optics & EM',
+    keywords: ['single slit', 'diffraction', 'aperture', 'wave optics', 'barrier'],
+    defaultW: 24,
+    defaultH: 92,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'solenoid_3d',
+    label: 'Solenoid (3D)',
+    category: 'Optics & EM',
+    keywords: ['solenoid', 'coil', 'magnetic field', 'mu0 n i', '3d', 'inductor', 'helix'],
+    defaultW: 112,
+    defaultH: 48,
+    defaultFill: 'tint',
+    defaultColor: 'accent',
+    supportsFill: true,
+  },
+  {
+    key: 'toroid_3d',
+    label: 'Toroid (3D Coil)',
+    category: 'Optics & EM',
+    keywords: ['toroid', 'coil', 'ampere', 'magnetic field', '3d', 'ring coil'],
+    defaultW: 84,
+    defaultH: 84,
+    defaultFill: 'none',
+    defaultColor: 'accent',
+    supportsFill: true,
+  },
+  {
+    key: 'switch_key',
+    label: 'Switch / Key',
+    category: 'Optics & EM',
+    keywords: ['switch', 'key', 'circuit', 'open', 'closed', 'rc', 'lr'],
+    defaultW: 64,
+    defaultH: 26,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'diode',
+    label: 'PN Diode',
+    category: 'Optics & EM',
+    keywords: ['diode', 'pn junction', 'semiconductor', 'rectifier', 'bias', 'modern physics'],
+    defaultW: 72,
+    defaultH: 32,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'ammeter',
+    label: 'Ammeter (A)',
+    category: 'Optics & EM',
+    keywords: ['ammeter', 'current', 'meter', 'circuit', 'instrument', 'a'],
+    defaultW: 68,
+    defaultH: 36,
+    defaultFill: 'tint',
+    defaultColor: 'teal',
+    supportsFill: true,
+  },
+  {
+    key: 'voltmeter',
+    label: 'Voltmeter (V)',
+    category: 'Optics & EM',
+    keywords: ['voltmeter', 'voltage', 'potential', 'meter', 'circuit', 'v'],
+    defaultW: 68,
+    defaultH: 36,
+    defaultFill: 'tint',
+    defaultColor: 'amber',
+    supportsFill: true,
+  },
+  {
+    key: 'galvanometer',
+    label: 'Galvanometer (G)',
+    category: 'Optics & EM',
+    keywords: ['galvanometer', 'bridge', 'wheatstone', 'meter bridge', 'g', 'circuit'],
+    defaultW: 68,
+    defaultH: 36,
+    defaultFill: 'tint',
+    defaultColor: 'accent',
+    supportsFill: true,
+  },
+  {
+    key: 'bulb_lamp',
+    label: 'Bulb / Lamp',
+    category: 'Optics & EM',
+    keywords: ['bulb', 'lamp', 'light', 'circuit', 'brightness', 'power'],
+    defaultW: 64,
+    defaultH: 36,
+    defaultFill: 'tint',
+    defaultColor: 'amber',
+    supportsFill: true,
+  },
+  {
+    key: 'earth_ground',
+    label: 'Earthing / Ground',
+    category: 'Optics & EM',
+    keywords: ['earth', 'earthing', 'ground', 'gnd', 'zero potential', 'electrostatics', 'circuit'],
+    defaultW: 36,
+    defaultH: 38,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'bfield_in',
+    label: 'B-Field Into Page (×)',
+    category: 'Optics & EM',
+    keywords: ['magnetic', 'b field', 'cross', 'into', 'page', 'x', 'lorentz', 'emi'],
+    defaultW: 26,
+    defaultH: 26,
+    defaultFill: 'none',
+    defaultColor: 'accent',
+    supportsFill: true,
+  },
+  {
+    key: 'bfield_out',
+    label: 'B-Field Out of Page (•)',
+    category: 'Optics & EM',
+    keywords: ['magnetic', 'b field', 'dot', 'out', 'page', 'lorentz', 'emi'],
+    defaultW: 26,
+    defaultH: 26,
+    defaultFill: 'none',
+    defaultColor: 'accent',
+    supportsFill: true,
+  },
+  {
+    key: 'bar_magnet',
+    label: 'Bar Magnet (N–S)',
+    category: 'Optics & EM',
+    keywords: ['magnet', 'bar magnet', 'dipole', 'north', 'south', 'magnetism', 'field'],
+    defaultW: 96,
+    defaultH: 28,
+    defaultFill: 'tint',
+    defaultColor: 'rose',
+    supportsFill: true,
+  },
+  // --- Waves & Thermo (6 new) ---
+  {
+    key: 'sine_wave',
+    label: 'Sine / Transverse Wave',
+    category: 'Waves & Thermo',
+    keywords: ['sine', 'wave', 'transverse', 'wavelength', 'amplitude', 'shm', 'ac', 'oscillation'],
+    defaultW: 120,
+    defaultH: 52,
+    defaultFill: 'none',
+    defaultColor: 'accent',
+    supportsFill: false,
+  },
+  {
+    key: 'standing_wave',
+    label: 'Standing Wave (Nodes)',
+    category: 'Waves & Thermo',
+    keywords: ['standing wave', 'stationary', 'nodes', 'antinodes', 'harmonic', 'string', 'sound'],
+    defaultW: 120,
+    defaultH: 48,
+    defaultFill: 'none',
+    defaultColor: 'teal',
+    supportsFill: false,
+  },
+  {
+    key: 'organ_pipe_closed',
+    label: 'Closed Organ Pipe',
+    category: 'Waves & Thermo',
+    keywords: ['organ pipe', 'closed', 'sound', 'resonance', 'fundamental', 'harmonics', 'waves'],
+    defaultW: 108,
+    defaultH: 36,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'organ_pipe_open',
+    label: 'Open Organ Pipe',
+    category: 'Waves & Thermo',
+    keywords: ['organ pipe', 'open', 'sound', 'antinode', 'harmonics', 'waves'],
+    defaultW: 108,
+    defaultH: 36,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'pv_cycle',
+    label: 'P–V Cycle (Carnot)',
+    category: 'Waves & Thermo',
+    keywords: ['pv', 'carnot', 'cycle', 'indicator', 'thermodynamics', 'work', 'isothermal', 'adiabatic'],
+    defaultW: 112,
+    defaultH: 80,
+    defaultFill: 'tint',
+    defaultColor: 'amber',
+    supportsFill: true,
+  },
+  {
+    key: 'heat_engine',
+    label: 'Heat Engine',
+    category: 'Waves & Thermo',
+    keywords: ['heat engine', 'carnot', 'refrigerator', 'reservoir', 'th', 'tc', 'efficiency', 'thermo'],
+    defaultW: 78,
+    defaultH: 92,
+    defaultFill: 'tint',
+    defaultColor: 'rose',
+    supportsFill: true,
+  },
+  // --- Maths & Geometry (12 new) ---
+  {
+    key: 'hyperbola',
+    label: 'Hyperbola',
+    category: 'Maths',
+    keywords: ['hyperbola', 'conic', 'asymptote', 'curve', 'focus', 'eccentricity'],
+    defaultW: 108,
+    defaultH: 76,
+    defaultFill: 'none',
+    defaultColor: 'accent',
+    supportsFill: false,
+  },
+  {
+    key: 'rect_hyperbola',
+    label: 'Rect. Hyperbola (xy=c²)',
+    category: 'Maths',
+    keywords: ['rectangular hyperbola', 'boyle', 'isothermal', 'xy=c', '1/x', 'curve', 'graph'],
+    defaultW: 96,
+    defaultH: 80,
+    defaultFill: 'none',
+    defaultColor: 'teal',
+    supportsFill: false,
+  },
+  {
+    key: 'axes_3d',
+    label: '3D Axes (X-Y-Z)',
+    category: 'Maths',
+    keywords: ['3d', 'axes', 'xyz', 'vector', 'coordinate', 'space', 'plane', 'orthogonal'],
+    defaultW: 96,
+    defaultH: 92,
+    defaultFill: 'none',
+    defaultColor: 'teal',
+    supportsFill: false,
+  },
+  {
+    key: 'plane_3d',
+    label: '3D Plane Sheet',
+    category: 'Maths',
+    keywords: ['plane', '3d', 'normal', 'sheet', 'gauss', 'flux', 'vector'],
+    defaultW: 108,
+    defaultH: 64,
+    defaultFill: 'tint',
+    defaultColor: 'sky',
+    supportsFill: true,
+  },
+  {
+    key: 'sector_2d',
+    label: 'Circular Sector',
+    category: 'Maths',
+    keywords: ['sector', 'pie', 'arc', 'theta', 'area', 'circle', 'radius'],
+    defaultW: 68,
+    defaultH: 68,
+    defaultFill: 'tint',
+    defaultColor: 'amber',
+    supportsFill: true,
+  },
+  {
+    key: 'parallelogram',
+    label: 'Parallelogram',
+    category: 'Maths',
+    keywords: ['parallelogram', 'vector', 'addition', 'cross product', 'area', 'quadrilateral'],
+    defaultW: 104,
+    defaultH: 56,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'trapezium',
+    label: 'Trapezium',
+    category: 'Maths',
+    keywords: ['trapezium', 'trapezoid', 'area', 'quadrilateral', 'mensuration', 'graph'],
+    defaultW: 104,
+    defaultH: 56,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'rhombus',
+    label: 'Rhombus',
+    category: 'Maths',
+    keywords: ['rhombus', 'diamond', 'diagonals', 'quadrilateral', 'geometry'],
+    defaultW: 78,
+    defaultH: 64,
+    defaultFill: 'tint',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'venn_2',
+    label: 'Venn (2 Sets)',
+    category: 'Maths',
+    keywords: ['venn', 'sets', 'probability', 'union', 'intersection', '2 sets'],
+    defaultW: 100,
+    defaultH: 64,
+    defaultFill: 'tint',
+    defaultColor: 'accent',
+    supportsFill: true,
+  },
+  {
+    key: 'venn_3',
+    label: 'Venn (3 Sets)',
+    category: 'Maths',
+    keywords: ['venn', '3 sets', 'probability', 'inclusion', 'exclusion', 'sets'],
+    defaultW: 92,
+    defaultH: 84,
+    defaultFill: 'tint',
+    defaultColor: 'accent',
+    supportsFill: true,
+  },
+  {
+    key: 'number_line',
+    label: 'Wavy Curve / Number Line',
+    category: 'Maths',
+    keywords: ['number line', 'wavy curve', 'inequality', 'sign scheme', 'roots', 'calculus'],
+    defaultW: 132,
+    defaultH: 48,
+    defaultFill: 'none',
+    defaultColor: 'teal',
+    supportsFill: false,
+  },
+  {
+    key: 'area_under_curve',
+    label: 'Area Under Curve (∫)',
+    category: 'Maths',
+    keywords: ['area', 'integral', 'definite', 'calculus', 'curve', 'shaded', 'auc'],
+    defaultW: 112,
+    defaultH: 76,
+    defaultFill: 'hatch',
+    defaultColor: 'accent',
+    supportsFill: true,
+  },
+  // --- Chemistry (10 new) ---
+  {
+    key: 'chair_cyclohexane',
+    label: 'Chair Cyclohexane',
+    category: 'Chemistry',
+    keywords: ['chair', 'cyclohexane', 'conformation', 'axial', 'equatorial', 'organic', 'stereochemistry'],
+    defaultW: 96,
+    defaultH: 52,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'boat_cyclohexane',
+    label: 'Boat Cyclohexane',
+    category: 'Chemistry',
+    keywords: ['boat', 'cyclohexane', 'conformation', 'organic', 'stereochemistry', 'flagpole'],
+    defaultW: 92,
+    defaultH: 48,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'newman_proj',
+    label: 'Newman Projection',
+    category: 'Chemistry',
+    keywords: ['newman', 'projection', 'staggered', 'eclipsed', 'conformation', 'ethane', 'organic'],
+    defaultW: 68,
+    defaultH: 68,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'fischer_cross',
+    label: 'Fischer Projection',
+    category: 'Chemistry',
+    keywords: ['fischer', 'chiral', 'optical', 'isomerism', 'r/s', 'enantiomer', 'organic'],
+    defaultW: 52,
+    defaultH: 72,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'tetrahedral_chem',
+    label: 'Tetrahedral (Wedge–Dash)',
+    category: 'Chemistry',
+    keywords: ['tetrahedral', 'wedge', 'dash', 'sp3', '3d', 'chiral', 'vsepr', 'organic'],
+    defaultW: 76,
+    defaultH: 68,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'trig_bipyramid',
+    label: 'Trigonal Bipyramidal',
+    category: 'Chemistry',
+    keywords: ['trigonal bipyramidal', 'tbp', 'pcl5', 'sp3d', 'vsepr', 'bonding', '3d'],
+    defaultW: 72,
+    defaultH: 84,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'octahedral_chem',
+    label: 'Octahedral (SF₆)',
+    category: 'Chemistry',
+    keywords: ['octahedral', 'sf6', 'sp3d2', 'd2sp3', 'coordination', 'vsepr', 'bonding', '3d'],
+    defaultW: 78,
+    defaultH: 84,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'orbital_d',
+    label: 'd-Orbital (Cloverleaf)',
+    category: 'Chemistry',
+    keywords: ['d orbital', 'cloverleaf', 'cft', 'crystal field', 'atomic', 'bonding', 'lobe'],
+    defaultW: 68,
+    defaultH: 68,
+    defaultFill: 'tint',
+    defaultColor: 'accent',
+    supportsFill: true,
+  },
+  {
+    key: 'unit_cell_bcc',
+    label: 'BCC Unit Cell (3D)',
+    category: 'Chemistry',
+    keywords: ['bcc', 'unit cell', 'solid state', 'crystal', 'lattice', 'cube', '3d', 'body centered'],
+    defaultW: 84,
+    defaultH: 84,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: false,
+  },
+  {
+    key: 'galvanic_cell',
+    label: 'Galvanic Cell (Salt Bridge)',
+    category: 'Chemistry',
+    keywords: ['galvanic', 'daniell', 'electrochemistry', 'salt bridge', 'anode', 'cathode', 'cell'],
+    defaultW: 120,
+    defaultH: 80,
+    defaultFill: 'tint',
+    defaultColor: 'teal',
+    supportsFill: true,
+  },
+  // --- Basics (3 new) ---
+  {
+    key: 'diamond',
+    label: 'Diamond',
+    category: 'Basics',
+    keywords: ['diamond', 'rhombus', 'shape', 'kite', 'geometry'],
+    defaultW: 68,
+    defaultH: 68,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'pentagon',
+    label: 'Pentagon',
+    category: 'Basics',
+    keywords: ['pentagon', '5', 'polygon', 'regular', 'shape', 'geometry'],
+    defaultW: 72,
+    defaultH: 68,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
+  {
+    key: 'hexagon',
+    label: 'Hexagon',
+    category: 'Basics',
+    keywords: ['hexagon', '6', 'polygon', 'regular', 'shape', 'geometry'],
+    defaultW: 72,
+    defaultH: 72,
+    defaultFill: 'none',
+    defaultColor: 'ink',
+    supportsFill: true,
+  },
 ];
 
 const STAMP_MAP = new Map<StampKey, StampDefinition>(
@@ -703,6 +1568,15 @@ export function getStampDefinition(key: StampKey): StampDefinition | undefined {
   return STAMP_MAP.get(key);
 }
 
+const SHARED_3D_SOLIDS_KEYS = new Set<StampKey>([
+  'hollow_sphere',
+  'solid_sphere',
+  'hollow_hemi',
+  'solid_hemi',
+  'cylinder',
+  'solid_cone',
+]);
+
 export function searchJeeStamps(
   query: string,
   category: StampCategory = 'All',
@@ -711,7 +1585,9 @@ export function searchJeeStamps(
   const pool =
     category === 'All'
       ? JEE_STAMPS
-      : JEE_STAMPS.filter((s) => s.category === category);
+      : category === '3D Solids'
+        ? JEE_STAMPS.filter((s) => s.category === '3D Solids' || SHARED_3D_SOLIDS_KEYS.has(s.key))
+        : JEE_STAMPS.filter((s) => s.category === category);
   if (!q) return pool;
   const terms = q.split(/\s+/).filter(Boolean);
   return pool.filter((s) => {
@@ -975,6 +1851,7 @@ function getElementBounds(el: DiagramElement): Bounds {
 const CIRCULAR_STAMPS = new Set<StampKey>([
   'hollow_sphere',
   'solid_sphere',
+  'sphere_cavity',
   'disc_wheel',
   'ring_annulus',
   'circle',
@@ -982,6 +1859,14 @@ const CIRCULAR_STAMPS = new Set<StampKey>([
   'charge_pos',
   'charge_neg',
   'com_dot',
+  'ammeter',
+  'voltmeter',
+  'galvanometer',
+  'bulb_lamp',
+  'bfield_in',
+  'bfield_out',
+  'newman_proj',
+  'toroid_3d',
 ]);
 
 function getElementSamplePoints(el: Exclude<DiagramElement, EraseElement>): Array<[number, number]> {
