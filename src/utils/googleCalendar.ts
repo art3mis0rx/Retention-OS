@@ -139,7 +139,12 @@ export const connectGoogleCalendar = async (): Promise<{
     const calendarProvider = new GoogleAuthProvider();
     SCOPES.forEach((scope) => calendarProvider.addScope(scope));
     if (auth.currentUser?.email) {
-      calendarProvider.setCustomParameters({ login_hint: auth.currentUser.email });
+      calendarProvider.setCustomParameters({
+        login_hint: auth.currentUser.email,
+        prompt: 'consent',
+      });
+    } else {
+      calendarProvider.setCustomParameters({ prompt: 'consent' });
     }
     const result = await signInWithPopup(auth, calendarProvider);
     const credential = GoogleAuthProvider.credentialFromResult(result);
@@ -260,12 +265,26 @@ function toLocalOffsetISO(dateISO: string, timeHHMM: string, addMinutes = 0): st
   return `${year}-${month}-${day}T${hours}:${minutes}:${seconds}${sign}${offH}:${offM}`;
 }
 
+const LEGACY_TIMEZONE_ALIASES: Record<string, string> = {
+  'Asia/Calcutta': 'Asia/Kolkata',
+  'Asia/Katmandu': 'Asia/Kathmandu',
+  'Asia/Rangoon': 'Asia/Yangon',
+  'Asia/Saigon': 'Asia/Ho_Chi_Minh',
+  'Europe/Kiev': 'Europe/Kyiv',
+};
+
+export function getSafeTimeZone(): string {
+  const raw = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  return LEGACY_TIMEZONE_ALIASES[raw] || raw;
+}
+
 export interface CalendarSyncResult {
   created: number;
   updated: number;
   unchanged: number;
   failed: number;
   firstEventUrl?: string;
+  lastError?: string;
 }
 
 interface ExistingCalendarEvent {
@@ -280,9 +299,85 @@ interface ExistingCalendarEvent {
 }
 
 export class CalendarAuthExpiredError extends Error {
-  constructor() {
-    super('Your Google Calendar session expired. Please sign in again.');
+  constructor(message = 'Your Google Calendar session expired. Please sign in again.') {
+    super(message);
     this.name = 'CalendarAuthExpiredError';
+  }
+}
+
+interface ParsedCalendarApiError {
+  status: number;
+  reason: string;
+  message: string;
+  isAuthExpired: boolean;
+  isScopeMissing: boolean;
+  isApiDisabled: boolean;
+}
+
+async function parseGoogleCalendarError(res: Response): Promise<ParsedCalendarApiError> {
+  let reason = '';
+  let message = '';
+  try {
+    const data = (await res.json()) as {
+      error?: {
+        message?: string;
+        status?: string;
+        details?: Array<{ reason?: string }>;
+        errors?: Array<{ reason?: string; message?: string }>;
+      };
+    };
+    const err = data?.error;
+    message = err?.message || '';
+    reason =
+      err?.errors?.[0]?.reason ||
+      err?.details?.[0]?.reason ||
+      err?.status ||
+      '';
+  } catch {
+    // Non-JSON error body
+  }
+
+  const lowerMsg = message.toLowerCase();
+  const lowerReason = reason.toLowerCase();
+  const isScopeMissing =
+    res.status === 403 &&
+    (lowerReason === 'insufficientpermissions' ||
+      lowerReason === 'access_token_scope_insufficient' ||
+      lowerMsg.includes('insufficient authentication scopes') ||
+      lowerMsg.includes('insufficient permission'));
+  const isApiDisabled =
+    res.status === 403 &&
+    (lowerReason === 'accessnotconfigured' ||
+      lowerReason === 'service_disabled' ||
+      lowerMsg.includes('has not been used in project') ||
+      lowerMsg.includes('calendar api has not been used') ||
+      lowerMsg.includes('is disabled'));
+
+  return {
+    status: res.status,
+    reason,
+    message: message || `Google Calendar returned HTTP ${res.status}`,
+    isAuthExpired: res.status === 401,
+    isScopeMissing,
+    isApiDisabled,
+  };
+}
+
+function throwForFatalCalendarError(parsed: ParsedCalendarApiError): void {
+  if (parsed.isAuthExpired) {
+    clearAccessToken();
+    throw new CalendarAuthExpiredError();
+  }
+  if (parsed.isScopeMissing) {
+    clearAccessToken();
+    throw new CalendarAuthExpiredError(
+      'Google Calendar permission was not granted. Please sign in again and allow access to Google Calendar.',
+    );
+  }
+  if (parsed.isApiDisabled) {
+    throw new Error(
+      'Google Calendar API is not enabled for this app project yet. You can download the .ics file instead.',
+    );
   }
 }
 
@@ -295,8 +390,7 @@ export async function syncEventsToGoogleCalendar(
     throw new CalendarAuthExpiredError();
   }
 
-  const timeZone =
-    Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+  const timeZone = getSafeTimeZone();
 
   // Fetch existing JEE Recall OS events to prevent duplicates and update rescheduled dates
   const existingByKey = new Map<string, ExistingCalendarEvent>();
@@ -308,12 +402,11 @@ export async function syncEventsToGoogleCalendar(
     headers: { Authorization: `Bearer ${token}` },
   });
 
-  if (listRes.status === 401) {
-    clearAccessToken();
-    throw new CalendarAuthExpiredError();
-  }
-
-  if (listRes.ok) {
+  if (!listRes.ok) {
+    const parsed = await parseGoogleCalendarError(listRes);
+    throwForFatalCalendarError(parsed);
+    // For transient list errors, continue to create/update, but remember error context
+  } else {
     const listData = (await listRes.json()) as { items?: ExistingCalendarEvent[] };
     for (const item of listData.items || []) {
       if (item.status === 'cancelled') continue;
@@ -329,6 +422,7 @@ export async function syncEventsToGoogleCalendar(
   let unchanged = 0;
   let failed = 0;
   let firstEventUrl: string | undefined;
+  let lastError: string | undefined;
 
   for (let idx = 0; idx < events.length; idx++) {
     const ev = events[idx];
@@ -384,17 +478,15 @@ export async function syncEventsToGoogleCalendar(
         },
       );
 
-      if (patchRes.status === 401) {
-        clearAccessToken();
-        throw new CalendarAuthExpiredError();
-      }
-
       if (patchRes.ok) {
         const data = (await patchRes.json()) as { htmlLink?: string };
         updated += 1;
         if (!firstEventUrl && data.htmlLink) firstEventUrl = data.htmlLink;
       } else {
+        const parsed = await parseGoogleCalendarError(patchRes);
+        throwForFatalCalendarError(parsed);
         failed += 1;
+        lastError = parsed.message;
       }
     } else {
       const postRes = await fetch(
@@ -409,22 +501,20 @@ export async function syncEventsToGoogleCalendar(
         },
       );
 
-      if (postRes.status === 401) {
-        clearAccessToken();
-        throw new CalendarAuthExpiredError();
-      }
-
       if (postRes.ok) {
         const data = (await postRes.json()) as { htmlLink?: string };
         created += 1;
         if (!firstEventUrl && data.htmlLink) firstEventUrl = data.htmlLink;
       } else {
+        const parsed = await parseGoogleCalendarError(postRes);
+        throwForFatalCalendarError(parsed);
         failed += 1;
+        lastError = parsed.message;
       }
     }
 
     onProgress?.(idx + 1, events.length);
   }
 
-  return { created, updated, unchanged, failed, firstEventUrl };
+  return { created, updated, unchanged, failed, firstEventUrl, lastError };
 }

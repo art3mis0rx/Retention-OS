@@ -55,3 +55,139 @@ export async function compressConceptImage(file: File): Promise<string> {
 
   return canvas.toDataURL('image/jpeg', JPEG_QUALITY);
 }
+
+export interface BackupPhotoConceptLike {
+  id?: unknown;
+  sub?: unknown;
+  ch?: unknown;
+  t?: unknown;
+  imgs?: unknown;
+}
+
+export interface PhotoMergeResult<T> {
+  nextConcepts: T[];
+  totalSourcePhotos: number;
+  photosAdded: number;
+  conceptsUpdated: number;
+  duplicatePhotos: number;
+  unmatchedConcepts: number;
+  skippedAtLimit: number;
+}
+
+function normalizeMatchKey(val: unknown): string {
+  return String(val ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+}
+
+function extractValidImageUrls(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter(
+    (item): item is string =>
+      typeof item === 'string' && /^data:image\/[a-zA-Z0-9.+-]+;base64,/.test(item.trim()),
+  );
+}
+
+/**
+ * Merges ONLY attached diagram photos (`imgs`) from a parsed JSON backup into
+ * existing Vault concepts. Leaves every other field, unmatched concept, trap,
+ * backlog log, activity log, streak, and preference completely untouched.
+ */
+export function mergeConceptPhotosFromBackup<
+  T extends { id: string; sub: string; ch: string; t: string; imgs?: string[] },
+>(currentConcepts: T[], backupConcepts: BackupPhotoConceptLike[]): PhotoMergeResult<T> {
+  const byId = new Map<string, number>();
+  const byComposite = new Map<string, number>();
+  const titleMatches = new Map<string, number[]>();
+
+  currentConcepts.forEach((c, idx) => {
+    byId.set(c.id, idx);
+    const comp = `${normalizeMatchKey(c.sub)}|${normalizeMatchKey(c.ch)}|${normalizeMatchKey(c.t)}`;
+    if (!byComposite.has(comp)) byComposite.set(comp, idx);
+    const titleKey = normalizeMatchKey(c.t);
+    if (titleKey) {
+      const list = titleMatches.get(titleKey) || [];
+      list.push(idx);
+      titleMatches.set(titleKey, list);
+    }
+  });
+
+  const nextConcepts = currentConcepts.slice();
+  const updatedIndices = new Set<number>();
+
+  let totalSourcePhotos = 0;
+  let photosAdded = 0;
+  let duplicatePhotos = 0;
+  let unmatchedConcepts = 0;
+  let skippedAtLimit = 0;
+
+  for (const src of backupConcepts) {
+    const validImgs = extractValidImageUrls(src?.imgs);
+    if (validImgs.length === 0) continue;
+    totalSourcePhotos += validImgs.length;
+
+    let targetIdx: number | undefined;
+    if (typeof src.id === 'string' && byId.has(src.id)) {
+      targetIdx = byId.get(src.id);
+    }
+    if (targetIdx === undefined) {
+      const comp = `${normalizeMatchKey(src.sub)}|${normalizeMatchKey(src.ch)}|${normalizeMatchKey(src.t)}`;
+      if (byComposite.has(comp)) {
+        targetIdx = byComposite.get(comp);
+      }
+    }
+    if (targetIdx === undefined) {
+      const titleKey = normalizeMatchKey(src.t);
+      const matches = titleKey ? titleMatches.get(titleKey) : undefined;
+      if (matches && matches.length === 1) {
+        targetIdx = matches[0];
+      }
+    }
+
+    if (targetIdx === undefined) {
+      unmatchedConcepts += 1;
+      continue;
+    }
+
+    const existingConcept = nextConcepts[targetIdx];
+    const existingImgs = Array.isArray(existingConcept.imgs)
+      ? existingConcept.imgs.slice()
+      : [];
+    const seen = new Set(existingImgs);
+    let addedHere = 0;
+
+    for (const imgUrl of validImgs) {
+      if (seen.has(imgUrl)) {
+        duplicatePhotos += 1;
+        continue;
+      }
+      if (existingImgs.length >= MAX_CONCEPT_IMAGES) {
+        skippedAtLimit += 1;
+        continue;
+      }
+      existingImgs.push(imgUrl);
+      seen.add(imgUrl);
+      addedHere += 1;
+      photosAdded += 1;
+    }
+
+    if (addedHere > 0) {
+      nextConcepts[targetIdx] = {
+        ...existingConcept,
+        imgs: existingImgs,
+      };
+      updatedIndices.add(targetIdx);
+    }
+  }
+
+  return {
+    nextConcepts,
+    totalSourcePhotos,
+    photosAdded,
+    conceptsUpdated: updatedIndices.size,
+    duplicatePhotos,
+    unmatchedConcepts,
+    skippedAtLimit,
+  };
+}

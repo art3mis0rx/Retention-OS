@@ -9,6 +9,7 @@ import {
   Eye,
   EyeOff,
   HardDrive,
+  ImagePlus,
   KeyRound,
   Lock,
   LogOut,
@@ -54,6 +55,7 @@ import {
   maskApiKey,
   saveStudentApiKey,
 } from '../utils/userApiKey';
+import type { BackupPhotoConceptLike } from '../utils/image';
 import { PWAInstallButton } from './PWAInstallButton';
 import { GlassLabLockModal, LiquidGlassLabPanel } from './LiquidGlassLab';
 import { GoogleSignInButton } from './GoogleSignInButton';
@@ -76,6 +78,7 @@ interface SettingsViewProps {
   onOpenBacklogCheckin: () => void;
   onExportJSON: () => void;
   onImportJSON: (data: AppState) => void;
+  onImportPhotosOnly: (backupConcepts: BackupPhotoConceptLike[]) => void;
   onClearAll: () => void;
   onLoadSample: () => void;
   cloudStorageInfo?: {
@@ -105,6 +108,7 @@ export function SettingsView({
   onOpenBacklogCheckin,
   onExportJSON,
   onImportJSON,
+  onImportPhotosOnly,
   onClearAll,
   onLoadSample,
   cloudStorageInfo,
@@ -113,6 +117,7 @@ export function SettingsView({
   onToast,
 }: SettingsViewProps) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const photoFileRef = useRef<HTMLInputElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmSample, setConfirmSample] = useState(false);
 
@@ -238,6 +243,26 @@ export function SettingsView({
         onToast('Invalid backup file');
       } finally {
         if (fileRef.current) fileRef.current.value = '';
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handleImportPhotosFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (!parsed || !Array.isArray(parsed.c)) {
+          throw new Error('Invalid format');
+        }
+        onImportPhotosOnly(parsed.c as BackupPhotoConceptLike[]);
+      } catch {
+        onToast('Invalid backup file');
+      } finally {
+        if (photoFileRef.current) photoFileRef.current.value = '';
       }
     };
     reader.readAsText(file);
@@ -1046,6 +1071,27 @@ export function SettingsView({
                 onChange={handleImportFile}
                 className="hidden"
               />
+            </div>
+
+            <div className="space-y-1.5">
+              <button
+                type="button"
+                onClick={() => photoFileRef.current?.click()}
+                className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 ui-btn-tonal px-4 py-2 text-sm font-bold whitespace-nowrap cursor-pointer"
+              >
+                <ImagePlus className="w-4 h-4 shrink-0" />
+                Import photos only from JSON
+              </button>
+              <input
+                ref={photoFileRef}
+                type="file"
+                accept=".json,application/json"
+                onChange={handleImportPhotosFile}
+                className="hidden"
+              />
+              <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                Adds only matching Vault diagram photos from a backup JSON onto this device—leaves all concepts, progress, traps, backlogs, streaks, and cloud data untouched.
+              </p>
             </div>
 
             {/* Sample Data & Clear Local Data */}

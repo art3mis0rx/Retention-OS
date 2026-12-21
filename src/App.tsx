@@ -93,6 +93,10 @@ import { DeveloperAnnouncementModal } from './components/DeveloperAnnouncementMo
 import { AboutView } from './components/AboutView';
 import { BUILD_INFO } from './utils/buildInfo';
 import {
+  mergeConceptPhotosFromBackup,
+  type BackupPhotoConceptLike,
+} from './utils/image';
+import {
   clearAccessToken,
   connectGoogleCalendar,
   describeGoogleAuthError,
@@ -1312,6 +1316,50 @@ export default function App() {
     showToast('Backup restored');
   };
 
+  const handleImportPhotosOnly = (backupConcepts: BackupPhotoConceptLike[]) => {
+    const result = mergeConceptPhotosFromBackup(stateRef.current.c, backupConcepts);
+
+    if (result.totalSourcePhotos === 0) {
+      showToast('No photos found in that JSON backup');
+      return;
+    }
+
+    if (result.photosAdded === 0) {
+      if (result.duplicatePhotos > 0 && result.unmatchedConcepts === 0) {
+        showToast('All photos from that backup are already in your Vault');
+      } else if (result.unmatchedConcepts > 0) {
+        showToast(
+          `No new photos added (${result.unmatchedConcepts} concept${result.unmatchedConcepts === 1 ? '' : 's'} not found in Vault)`,
+        );
+      } else if (result.skippedAtLimit > 0) {
+        showToast('Matching concepts already have the max 4 photos');
+      } else {
+        showToast('No new photos added');
+      }
+      return;
+    }
+
+    const nextState: AppState = {
+      ...stateRef.current,
+      c: result.nextConcepts,
+    };
+
+    if (!saveState(nextState)) {
+      showToast('Browser storage is full — could not save imported photos');
+      return;
+    }
+
+    setState(nextState);
+    const extra: string[] = [];
+    if (result.duplicatePhotos > 0) extra.push(`${result.duplicatePhotos} already present`);
+    if (result.unmatchedConcepts > 0) extra.push(`${result.unmatchedConcepts} unmatched`);
+    if (result.skippedAtLimit > 0) extra.push(`${result.skippedAtLimit} over limit`);
+    const suffix = extra.length > 0 ? ` (${extra.join(', ')})` : '';
+    showToast(
+      `Added ${result.photosAdded} photo${result.photosAdded === 1 ? '' : 's'} to ${result.conceptsUpdated} concept${result.conceptsUpdated === 1 ? '' : 's'}${suffix}`,
+    );
+  };
+
   // Backlog handlers
   const handleSaveBacklog = (bySub: Partial<Record<Subject, number>>, note: string) => {
     const today = todayISO();
@@ -2105,6 +2153,7 @@ export default function App() {
               }
               onExportJSON={handleExportJSON}
               onImportJSON={handleImportJSON}
+              onImportPhotosOnly={handleImportPhotosOnly}
               onClearAll={handleClearAll}
               onLoadSample={handleLoadSample}
               cloudStorageInfo={{
@@ -2267,6 +2316,7 @@ export default function App() {
           state={state}
           onExportJSON={handleExportJSON}
           onImportJSON={handleImportJSON}
+          onImportPhotosOnly={handleImportPhotosOnly}
           onClearAll={handleClearAll}
           onLoadSample={handleLoadSample}
           onClose={() => setActiveModal(null)}

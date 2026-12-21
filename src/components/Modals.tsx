@@ -20,7 +20,11 @@ import {
   todayISO,
 } from '../utils/scheduler';
 import { getStreamConfig, getSubjectsForStream } from '../utils/streams';
-import { MAX_CONCEPT_IMAGES, compressConceptImage } from '../utils/image';
+import {
+  MAX_CONCEPT_IMAGES,
+  compressConceptImage,
+  type BackupPhotoConceptLike,
+} from '../utils/image';
 import { hasMathMarkup } from '../utils/math';
 import { MathText } from './MathText';
 
@@ -740,6 +744,7 @@ interface DataBackupModalProps {
   state: AppState;
   onExportJSON: () => void;
   onImportJSON: (data: AppState) => void;
+  onImportPhotosOnly: (backupConcepts: BackupPhotoConceptLike[]) => void;
   onClearAll: () => void;
   onLoadSample: () => void;
   onClose: () => void;
@@ -750,12 +755,14 @@ export function DataBackupModal({
   state,
   onExportJSON,
   onImportJSON,
+  onImportPhotosOnly,
   onClearAll,
   onLoadSample,
   onClose,
   onToast,
 }: DataBackupModalProps) {
   const fileRef = useRef<HTMLInputElement>(null);
+  const photoFileRef = useRef<HTMLInputElement>(null);
   const [confirmClear, setConfirmClear] = useState(false);
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -792,6 +799,26 @@ export function DataBackupModal({
         onClose();
       } catch {
         onToast('Invalid backup file');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  const handlePhotosOnlyChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (!parsed || !Array.isArray(parsed.c)) {
+          throw new Error('Invalid format');
+        }
+        onImportPhotosOnly(parsed.c as BackupPhotoConceptLike[]);
+      } catch {
+        onToast('Invalid backup file');
+      } finally {
+        if (photoFileRef.current) photoFileRef.current.value = '';
       }
     };
     reader.readAsText(file);
@@ -836,6 +863,27 @@ export function DataBackupModal({
             onChange={handleFileChange}
             className="hidden"
           />
+        </div>
+
+        <div className="space-y-1.5">
+          <button
+            type="button"
+            onClick={() => photoFileRef.current?.click()}
+            className="w-full min-h-[44px] inline-flex items-center justify-center gap-2 ui-btn-tonal px-4 py-2 text-sm font-bold cursor-pointer"
+          >
+            <ImagePlus className="w-4 h-4" />
+            Import photos only from JSON
+          </button>
+          <input
+            ref={photoFileRef}
+            type="file"
+            accept=".json,application/json"
+            onChange={handlePhotosOnlyChange}
+            className="hidden"
+          />
+          <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+            Adds only matching Vault diagram photos onto this device—leaves all other data untouched.
+          </p>
         </div>
 
         <div className="pt-2 border-t border-slate-900/10 dark:border-white/12 flex flex-wrap items-center justify-between gap-3">

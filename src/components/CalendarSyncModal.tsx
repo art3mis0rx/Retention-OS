@@ -14,6 +14,7 @@ import { exportICS } from '../utils/scheduler';
 import {
   CalendarAuthExpiredError,
   buildPlannedCalendarEvents,
+  getSafeTimeZone,
   syncEventsToGoogleCalendar,
   type CalendarSyncResult,
 } from '../utils/googleCalendar';
@@ -111,8 +112,11 @@ export function CalendarSyncModal({
         if (syncResult.unchanged > 0) parts.push(`${syncResult.unchanged} already synced`);
         onToast(`Google Calendar: ${parts.join(', ') || 'up to date'}`);
       } else {
+        const base = `${syncResult.failed} event${syncResult.failed === 1 ? '' : 's'} could not be synced.`;
         setErrorMsg(
-          `${syncResult.failed} event${syncResult.failed === 1 ? '' : 's'} could not be synced. You can try again.`,
+          syncResult.lastError
+            ? `${base} ${syncResult.lastError}`
+            : `${base} You can try again.`,
         );
       }
     } catch (err) {
@@ -141,7 +145,13 @@ export function CalendarSyncModal({
   };
 
   const singleConcept = concepts.length === 1 ? concepts[0] : null;
-  const userTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local time';
+  const userTimeZone = getSafeTimeZone();
+  const syncedCount = result
+    ? result.created + result.updated + result.unchanged
+    : 0;
+  const allFailed = Boolean(result && result.failed > 0 && syncedCount === 0);
+  const partialSuccess = Boolean(result && result.failed > 0 && syncedCount > 0);
+  const fullSuccess = Boolean(result && result.failed === 0);
 
   return (
     <div
@@ -327,16 +337,43 @@ export function CalendarSyncModal({
               </div>
             )}
 
-            {/* Success Summary */}
-            {result && !syncing && (
-              <div className="rounded-xl border border-emerald-600/30 bg-emerald-500/10 dark:border-emerald-400/30 dark:bg-emerald-500/18 px-4 py-3.5 space-y-2.5">
-                <div className="flex items-start gap-2.5 text-emerald-900 dark:text-emerald-100">
-                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+            {/* Success / Partial Sync Summary (never shown when all events failed) */}
+            {result && !syncing && !allFailed && (
+              <div
+                className={
+                  partialSuccess
+                    ? 'rounded-xl border border-amber-600/30 bg-amber-500/10 dark:border-amber-400/30 dark:bg-amber-500/18 px-4 py-3.5 space-y-2.5'
+                    : 'rounded-xl border border-emerald-600/30 bg-emerald-500/10 dark:border-emerald-400/30 dark:bg-emerald-500/18 px-4 py-3.5 space-y-2.5'
+                }
+              >
+                <div
+                  className={
+                    partialSuccess
+                      ? 'flex items-start gap-2.5 text-amber-900 dark:text-amber-100'
+                      : 'flex items-start gap-2.5 text-emerald-900 dark:text-emerald-100'
+                  }
+                >
+                  {partialSuccess ? (
+                    <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  ) : (
+                    <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+                  )}
                   <div className="text-xs space-y-0.5">
-                    <p className="font-bold">Google Calendar synced</p>
-                    <p className="text-emerald-800 dark:text-emerald-200 tabular-nums">
+                    <p className="font-bold">
+                      {partialSuccess
+                        ? 'Google Calendar partially synced'
+                        : 'Google Calendar synced'}
+                    </p>
+                    <p
+                      className={
+                        partialSuccess
+                          ? 'text-amber-800 dark:text-amber-200 tabular-nums'
+                          : 'text-emerald-800 dark:text-emerald-200 tabular-nums'
+                      }
+                    >
                       {result.created} created · {result.updated} updated · {result.unchanged}{' '}
                       already up to date
+                      {partialSuccess ? ` · ${result.failed} failed` : ''}
                     </p>
                   </div>
                 </div>
@@ -377,10 +414,10 @@ export function CalendarSyncModal({
               onClick={onClose}
               className="min-h-[44px] ui-btn-secondary px-4 py-2 text-sm font-semibold cursor-pointer disabled:opacity-50"
             >
-              {result ? 'Done' : 'Cancel'}
+              {fullSuccess ? 'Done' : 'Cancel'}
             </button>
 
-            {plannedEvents.length > 0 && !needsAuth && googleUser && !result && (
+            {plannedEvents.length > 0 && !needsAuth && googleUser && !fullSuccess && (
               <button
                 type="button"
                 disabled={syncing}
@@ -390,7 +427,9 @@ export function CalendarSyncModal({
                 <Calendar className="w-4 h-4" />
                 {syncing
                   ? 'Adding...'
-                  : `Confirm & add ${plannedEvents.length} event${plannedEvents.length === 1 ? '' : 's'}`}
+                  : result && result.failed > 0
+                    ? 'Try again'
+                    : `Confirm & add ${plannedEvents.length} event${plannedEvents.length === 1 ? '' : 's'}`}
               </button>
             )}
           </div>
