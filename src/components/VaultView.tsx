@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  PenTool,
   Plus,
   RotateCcw,
   Search,
@@ -18,6 +19,8 @@ import {
 } from '../utils/scheduler';
 import { getEffectiveSubjects, getStreamConfig } from '../utils/streams';
 import { ConceptImages } from './ConceptImages';
+import { ConceptDiagram } from './ConceptDiagram';
+import { DiagramEditorModal } from './DiagramEditorModal';
 import { MathText } from './MathText';
 
 export type VaultTab = 'active' | 'completed';
@@ -29,29 +32,36 @@ interface VaultViewProps {
   concepts: Concept[];
   stream: StreamId;
   isDark?: boolean;
+  canEditDiagrams?: boolean;
   activeTab: VaultTab;
   onTabChange: (tab: VaultTab) => void;
   onDeleteConcept: (id: string) => void;
   onRestartConcept: (id: string) => void;
+  onUpdateConceptDiagram?: (id: string, diagram: string) => void;
   onExportConceptCalendar: (id: string) => void;
   onOpenCapture: () => void;
+  onToast?: (msg: string) => void;
 }
 
 export function VaultView({
   concepts,
   stream,
   isDark = false,
+  canEditDiagrams = false,
   activeTab,
   onTabChange,
   onDeleteConcept,
   onRestartConcept,
+  onUpdateConceptDiagram,
   onExportConceptCalendar,
   onOpenCapture,
+  onToast,
 }: VaultViewProps) {
   const [query, setQuery] = useState('');
   const [subjectFilter, setSubjectFilter] = useState<Subject | 'ALL'>('ALL');
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingDiagramConceptId, setEditingDiagramConceptId] = useState<string | null>(null);
 
   const streamConfig = getStreamConfig(stream);
   const visibleSubjects = getEffectiveSubjects(
@@ -237,6 +247,7 @@ export function VaultView({
                         ? `Finished${c.doneAt ? ` ${c.doneAt}` : c.lr ? ` ${c.lr}` : ''} · Retained ${p}%`
                         : `Stage: ${STAGE_NAMES[c.k]}${c.due ? ` · Next due ${c.due}` : ''}`}
                       {c.rc > 0 ? ` · Forgot ×${c.rc}` : ''}
+                      {c.diagram ? ' · diagram' : ''}
                       {c.imgs?.length
                         ? ` · ${c.imgs.length} image${c.imgs.length === 1 ? '' : 's'}`
                         : ''}
@@ -390,6 +401,26 @@ export function VaultView({
                         </div>
                       </div>
                     )}
+                    {c.diagram ? (
+                      <ConceptDiagram
+                        diagram={c.diagram}
+                        conceptTitle={c.t}
+                        isDark={isDark}
+                        canEdit={canEditDiagrams && Boolean(onUpdateConceptDiagram)}
+                        onEdit={() => setEditingDiagramConceptId(c.id)}
+                      />
+                    ) : (
+                      canEditDiagrams && onUpdateConceptDiagram && (
+                        <button
+                          type="button"
+                          onClick={() => setEditingDiagramConceptId(c.id)}
+                          className="w-full min-h-[44px] rounded-xl border border-dashed border-slate-900/20 bg-white/40 hover:border-indigo-500/60 hover:bg-white/70 dark:border-white/20 dark:bg-white/6 dark:hover:border-indigo-400/60 dark:hover:bg-white/10 px-3 py-2 flex items-center justify-center gap-2 text-xs font-semibold text-slate-600 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white transition-colors cursor-pointer"
+                        >
+                          <PenTool className="w-3.5 h-3.5 ui-accent-text" />
+                          Add JEE diagram
+                        </button>
+                      )
+                    )}
                     {c.h && (
                       <div>
                         <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1">
@@ -461,6 +492,24 @@ export function VaultView({
           })}
         </div>
       )}
+
+      {editingDiagramConceptId && (() => {
+        const target = concepts.find((c) => c.id === editingDiagramConceptId);
+        if (!target || !onUpdateConceptDiagram) return null;
+        return (
+          <DiagramEditorModal
+            initialDiagram={target.diagram}
+            conceptTitle={target.t}
+            isDark={isDark}
+            onSave={(serialized) => {
+              onUpdateConceptDiagram(target.id, serialized);
+              setEditingDiagramConceptId(null);
+            }}
+            onClose={() => setEditingDiagramConceptId(null)}
+            onToast={onToast || (() => {})}
+          />
+        );
+      })()}
     </div>
   );
 }

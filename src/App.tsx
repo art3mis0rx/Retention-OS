@@ -64,6 +64,7 @@ import {
   getBrandPrefix,
   getStreamConfig,
   getSubjectsForStream,
+  isJeeExamTarget,
 } from './utils/streams';
 import { HomeView } from './components/HomeView';
 import { ReviewSessionView } from './components/ReviewSessionView';
@@ -123,6 +124,7 @@ import {
   syncProfilePrefsInCloud,
   syncProfileStatsInCloud,
   syncWidgetFeedInCloud,
+  updateConceptDiagramInCloud,
   updateConceptScheduleInCloud,
   updateMistakeSeverityInCloud,
   upsertActivityLogInCloud,
@@ -972,6 +974,7 @@ export default function App() {
     f: string;
     h: string;
     imgs?: string[];
+    diagram?: string;
   }) => {
     const t = todayISO();
     const newConcept: Concept = {
@@ -986,6 +989,7 @@ export default function App() {
       due: addDays(t, 1),
       rc: 0,
       ...(payload.imgs && payload.imgs.length > 0 ? { imgs: payload.imgs } : {}),
+      ...(payload.diagram ? { diagram: payload.diagram } : {}),
     };
 
     const rememberedChapter =
@@ -1063,6 +1067,30 @@ export default function App() {
     }
     setVaultTab('active');
     showToast('Restarted 1-3-7-21 schedule (due tomorrow)');
+  };
+
+  const handleUpdateConceptDiagram = (id: string, diagram: string) => {
+    const cleaned = diagram.trim();
+    const nextState: AppState = {
+      ...state,
+      c: state.c.map((c) => {
+        if (c.id !== id) return c;
+        if (!cleaned) {
+          const rest = { ...c };
+          delete rest.diagram;
+          return rest;
+        }
+        return { ...c, diagram: cleaned };
+      }),
+    };
+    setState(nextState);
+    runCloudWrite(
+      async (user) => {
+        await updateConceptDiagramInCloud(user.uid, id, cleaned || undefined);
+      },
+      { projectedState: nextState },
+    );
+    showToast(cleaned ? 'Diagram saved' : 'Diagram removed');
   };
 
   // Trap Diary handlers
@@ -1565,6 +1593,7 @@ export default function App() {
 
   const streamConfig = getStreamConfig(state.prefs.stream);
   const brandPrefix = getBrandPrefix(state.prefs.stream, state.prefs.examTarget);
+  const canUseDiagrams = isJeeExamTarget(state.prefs.examTarget);
 
   return (
     <MotionConfig reducedMotion="user">
@@ -2026,6 +2055,10 @@ export default function App() {
               session={reviewSession}
               concepts={state.c}
               allCaughtUpToday={getDueConcepts(state.c).length === 0}
+              isDark={isDark}
+              canEditDiagrams={canUseDiagrams}
+              onUpdateConceptDiagram={handleUpdateConceptDiagram}
+              onToast={showToast}
               onReveal={revealReviewCard}
               onGrade={gradeReviewCard}
               onFinish={() => {
@@ -2064,12 +2097,15 @@ export default function App() {
               concepts={state.c}
               stream={state.prefs.stream}
               isDark={isDark}
+              canEditDiagrams={canUseDiagrams}
               activeTab={vaultTab}
               onTabChange={setVaultTab}
               onDeleteConcept={handleDeleteConcept}
               onRestartConcept={handleRestartConcept}
+              onUpdateConceptDiagram={handleUpdateConceptDiagram}
               onExportConceptCalendar={(id) => handleExportCalendar([id])}
               onOpenCapture={() => setActiveModal({ type: 'capture' })}
+              onToast={showToast}
             />
           ) : view === 'mist' ? (
             <MistakesView
@@ -2100,6 +2136,10 @@ export default function App() {
               stream={state.prefs.stream}
               examTarget={state.prefs.examTarget}
               userUid={googleUser.uid}
+              isDark={isDark}
+              canEditDiagrams={canUseDiagrams}
+              onUpdateConceptDiagram={handleUpdateConceptDiagram}
+              onToast={showToast}
               onStartDeck={startDrillDeck}
               onRevealDeckCard={revealDrillCard}
               onGradeDeckCard={gradeDrillCard}
@@ -2224,6 +2264,8 @@ export default function App() {
       {activeModal?.type === 'capture' && (
         <CaptureConceptModal
           stream={state.prefs.stream}
+          isDark={isDark}
+          canUseDiagrams={canUseDiagrams}
           defaultSubject={state.st.lastSub || state.prefs.defaultSubject}
           defaultChapter={state.st.lastCh || ''}
           onOpenFormulaGuide={() => {

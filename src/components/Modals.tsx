@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { Calendar, Download, ImagePlus, Minus, Plus, Upload, X } from 'lucide-react';
+import { Calendar, Download, ImagePlus, Minus, PenTool, Plus, Trash2, Upload, X } from 'lucide-react';
 import type {
   AppState,
   BacklogEntry,
@@ -27,6 +27,8 @@ import {
 } from '../utils/image';
 import { hasMathMarkup } from '../utils/math';
 import { MathText } from './MathText';
+import { ConceptDiagram } from './ConceptDiagram';
+import { DiagramEditorModal } from './DiagramEditorModal';
 
 interface ModalShellProps {
   title: string;
@@ -82,6 +84,8 @@ function ModalShell({ title, subtitle, onClose, children }: ModalShellProps) {
 
 interface CaptureConceptModalProps {
   stream: StreamId;
+  isDark?: boolean;
+  canUseDiagrams?: boolean;
   defaultSubject?: Subject;
   defaultChapter?: string;
   onOpenFormulaGuide?: () => void;
@@ -93,12 +97,15 @@ interface CaptureConceptModalProps {
     f: string;
     h: string;
     imgs?: string[];
+    diagram?: string;
   }) => void;
   onToast: (msg: string) => void;
 }
 
 export function CaptureConceptModal({
   stream,
+  isDark = false,
+  canUseDiagrams = false,
   defaultSubject,
   defaultChapter = '',
   onOpenFormulaGuide,
@@ -118,6 +125,8 @@ export function CaptureConceptModal({
   const [f, setF] = useState('');
   const [h, setH] = useState('');
   const [imgs, setImgs] = useState<string[]>([]);
+  const [diagram, setDiagram] = useState('');
+  const [diagramEditorOpen, setDiagramEditorOpen] = useState(false);
   const [processingImgs, setProcessingImgs] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
   const imgInputRef = useRef<HTMLInputElement>(null);
@@ -183,6 +192,7 @@ export function CaptureConceptModal({
       f,
       h,
       imgs: imgs.length > 0 ? imgs : undefined,
+      diagram: diagram || undefined,
     });
   };
 
@@ -247,19 +257,31 @@ export function CaptureConceptModal({
         </div>
 
         <div>
-          <div className="flex items-center justify-between gap-2 mb-1.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
             <label className="text-xs font-semibold text-slate-600 dark:text-slate-300">
               {streamConfig.formulaLabel} · supports LaTeX
             </label>
-            {onOpenFormulaGuide && (
-              <button
-                type="button"
-                onClick={onOpenFormulaGuide}
-                className="text-[11px] font-bold ui-accent-text hover:opacity-80 transition-opacity whitespace-nowrap cursor-pointer"
-              >
-                Symbol dictionary
-              </button>
-            )}
+            <div className="flex items-center gap-3">
+              {canUseDiagrams && (
+                <button
+                  type="button"
+                  onClick={() => setDiagramEditorOpen(true)}
+                  className="inline-flex items-center gap-1 text-[11px] font-bold ui-accent-text hover:opacity-80 transition-opacity whitespace-nowrap cursor-pointer"
+                >
+                  <PenTool className="w-3 h-3" />
+                  {diagram ? 'Edit diagram' : 'Draw diagram'}
+                </button>
+              )}
+              {onOpenFormulaGuide && (
+                <button
+                  type="button"
+                  onClick={onOpenFormulaGuide}
+                  className="text-[11px] font-bold ui-accent-text hover:opacity-80 transition-opacity whitespace-nowrap cursor-pointer"
+                >
+                  Symbol dictionary
+                </button>
+              )}
+            </div>
           </div>
           <textarea
             value={f}
@@ -273,6 +295,28 @@ export function CaptureConceptModal({
                 Formula preview
               </div>
               <MathText text={f} mode="formula" />
+            </div>
+          )}
+          {diagram && (
+            <div className="mt-2.5 space-y-1.5">
+              <ConceptDiagram
+                diagram={diagram}
+                conceptTitle={t.trim() || 'Concept diagram'}
+                isDark={isDark}
+                label="JEE vector diagram"
+                canEdit={canUseDiagrams}
+                onEdit={() => setDiagramEditorOpen(true)}
+              />
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setDiagram('')}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700 hover:text-rose-800 dark:text-rose-300 dark:hover:text-rose-200 cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  Remove diagram
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -398,6 +442,20 @@ export function CaptureConceptModal({
           </button>
         </div>
       </form>
+      {diagramEditorOpen && (
+        <DiagramEditorModal
+          initialDiagram={diagram || undefined}
+          conceptTitle={t.trim() || undefined}
+          isDark={isDark}
+          onSave={(serialized) => {
+            setDiagram(serialized);
+            setDiagramEditorOpen(false);
+            onToast(serialized ? 'Diagram attached' : 'Diagram cleared');
+          }}
+          onClose={() => setDiagramEditorOpen(false)}
+          onToast={onToast}
+        />
+      )}
     </ModalShell>
   );
 }

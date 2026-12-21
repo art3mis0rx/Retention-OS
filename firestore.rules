@@ -565,6 +565,7 @@ service cloud.firestore {
         'due',
         'rc',
         'doneAt',
+        'diagram',
         'createdAt',
         'updatedAt'
       ])
@@ -581,6 +582,7 @@ service cloud.firestore {
       && isOptionalDate(data.due)
       && data.rc is int && data.rc >= 0 && data.rc <= 1000
       && isOptionalDate(data.doneAt)
+      && (!('diagram' in data) || (data.diagram is string && data.diagram.size() <= 8192))
       && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
@@ -1082,7 +1084,10 @@ service cloud.firestore {
             incoming().diff(existing()).affectedKeys().hasOnly(['k', 'lr', 'due', 'rc', 'doneAt', 'updatedAt'])
             ||
             // Action: Edit concept content
-            incoming().diff(existing()).affectedKeys().hasOnly(['sub', 'ch', 't', 'f', 'h', 'updatedAt'])
+            incoming().diff(existing()).affectedKeys().hasOnly(['sub', 'ch', 't', 'f', 'h', 'diagram', 'updatedAt'])
+            ||
+            // Action: Add, edit, or remove vector diagram
+            incoming().diff(existing()).affectedKeys().hasOnly(['diagram', 'updatedAt'])
           );
 
         allow delete: if isValidId(userId) && isValidId(conceptId) && (

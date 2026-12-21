@@ -223,6 +223,7 @@ export interface Concept {
   due: string; // next due YYYY-MM-DD or '' if mastered
   rc: number; // forgot count
   doneAt?: string; // YYYY-MM-DD date when 1-3-7-21 cycle was completed
+  diagram?: string; // optional compact vector diagram JSON (<= 8192 UTF-8 bytes, cloud-synced)
   imgs?: string[]; // optional attached diagram/note image data URLs
 }
 

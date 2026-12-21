@@ -345,6 +345,11 @@
           "pattern": "^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
           "maxLength": 10
         },
+        "diagram": {
+          "type": "string",
+          "description": "Optional compact JEE vector diagram JSON payload capped at 8192 bytes.",
+          "maxLength": 8192
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

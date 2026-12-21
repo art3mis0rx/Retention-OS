@@ -3,12 +3,18 @@ import { CheckCircle2, Eye } from 'lucide-react';
 import type { Concept, ReviewSession } from '../types';
 import { STAGE_NAMES } from '../utils/scheduler';
 import { ConceptImages } from './ConceptImages';
+import { ConceptDiagram } from './ConceptDiagram';
+import { DiagramEditorModal } from './DiagramEditorModal';
 import { MathText } from './MathText';
 
 interface ReviewSessionViewProps {
   session: ReviewSession;
   concepts: Concept[];
   allCaughtUpToday: boolean;
+  isDark?: boolean;
+  canEditDiagrams?: boolean;
+  onUpdateConceptDiagram?: (id: string, diagram: string) => void;
+  onToast?: (msg: string) => void;
   onReveal: () => void;
   onGrade: (grade: 0 | 1 | 2) => void;
   onFinish: () => void;
@@ -18,11 +24,16 @@ export function ReviewSessionView({
   session,
   concepts,
   allCaughtUpToday,
+  isDark = false,
+  canEditDiagrams = false,
+  onUpdateConceptDiagram,
+  onToast,
   onReveal,
   onGrade,
   onFinish,
 }: ReviewSessionViewProps) {
   const [scratchpad, setScratchpad] = useState('');
+  const [editingDiagram, setEditingDiagram] = useState(false);
 
   if (session.i >= session.q.length) {
     return (
@@ -169,6 +180,16 @@ export function ReviewSessionView({
               </div>
             </div>
 
+            {currentConcept.diagram && (
+              <ConceptDiagram
+                diagram={currentConcept.diagram}
+                conceptTitle={currentConcept.t}
+                isDark={isDark}
+                canEdit={canEditDiagrams && Boolean(onUpdateConceptDiagram)}
+                onEdit={() => setEditingDiagram(true)}
+              />
+            )}
+
             <div>
               <p className="text-xs font-semibold text-slate-600 dark:text-slate-300 mb-1.5">
                 Why it works
@@ -236,6 +257,20 @@ export function ReviewSessionView({
           </div>
         )}
       </section>
+
+      {editingDiagram && onUpdateConceptDiagram && (
+        <DiagramEditorModal
+          initialDiagram={currentConcept.diagram}
+          conceptTitle={currentConcept.t}
+          isDark={isDark}
+          onSave={(serialized) => {
+            onUpdateConceptDiagram(currentConcept.id, serialized);
+            setEditingDiagram(false);
+          }}
+          onClose={() => setEditingDiagram(false)}
+          onToast={onToast || (() => {})}
+        />
+      )}
     </div>
   );
 }

@@ -845,3 +845,11 @@ export function getExamMarkingMeta(stream: StreamId, exam: ExamTarget): ExamMark
       };
   }
 }
+
+export function isJeeExamTarget(examTarget?: ExamTarget): boolean {
+  return (
+    examTarget === 'JEE Main' ||
+    examTarget === 'JEE Advanced' ||
+    examTarget === 'Both'
+  );
+}

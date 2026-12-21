@@ -30,6 +30,8 @@ import {
   maskApiKey,
 } from '../utils/userApiKey';
 import { ConceptImages } from './ConceptImages';
+import { ConceptDiagram } from './ConceptDiagram';
+import { DiagramEditorModal } from './DiagramEditorModal';
 import { MathText } from './MathText';
 
 interface DrillViewProps {
@@ -39,6 +41,10 @@ interface DrillViewProps {
   stream: StreamId;
   examTarget: ExamTarget;
   userUid: string | null;
+  isDark?: boolean;
+  canEditDiagrams?: boolean;
+  onUpdateConceptDiagram?: (id: string, diagram: string) => void;
+  onToast?: (msg: string) => void;
   onStartDeck: (mode: 'mixed' | 'traps') => void;
   onRevealDeckCard: () => void;
   onGradeDeckCard: (remembered: boolean) => void;
@@ -67,6 +73,10 @@ export function DrillView({
   stream,
   examTarget,
   userUid,
+  isDark = false,
+  canEditDiagrams = false,
+  onUpdateConceptDiagram,
+  onToast,
   onStartDeck,
   onRevealDeckCard,
   onGradeDeckCard,
@@ -79,6 +89,7 @@ export function DrillView({
   const [quizError, setQuizError] = useState<string | null>(null);
   const [quizErrorCode, setQuizErrorCode] = useState<string | null>(null);
   const [quiz, setQuiz] = useState<QuizSession | null>(null);
+  const [editingDiagramConcept, setEditingDiagramConcept] = useState<Concept | null>(null);
 
   const activeMode = deck ? 'fc' : mode;
   const examLabel = formatExamLabel(examTarget);
@@ -358,6 +369,20 @@ export function DrillView({
                                 '—'
                               )}
                             </div>
+                            {(concepts.find((c) => c.id === item.x.id)?.diagram ?? item.x.diagram) && (
+                              <ConceptDiagram
+                                diagram={
+                                  concepts.find((c) => c.id === item.x.id)?.diagram ?? item.x.diagram
+                                }
+                                conceptTitle={item.x.t}
+                                isDark={isDark}
+                                canEdit={canEditDiagrams && Boolean(onUpdateConceptDiagram)}
+                                onEdit={() => {
+                                  const live = concepts.find((c) => c.id === item.x.id) || item.x;
+                                  setEditingDiagramConcept(live);
+                                }}
+                              />
+                            )}
                             {item.x.h && (
                               <div className="rounded-xl liquid-glass-inset p-4 text-sm text-slate-800 dark:text-slate-100 leading-relaxed">
                                 <MathText text={item.x.h} mode="prose" />
@@ -678,6 +703,23 @@ export function DrillView({
             );
           })()}
         </div>
+      )}
+
+      {editingDiagramConcept && onUpdateConceptDiagram && (
+        <DiagramEditorModal
+          initialDiagram={
+            concepts.find((c) => c.id === editingDiagramConcept.id)?.diagram ??
+            editingDiagramConcept.diagram
+          }
+          conceptTitle={editingDiagramConcept.t}
+          isDark={isDark}
+          onSave={(serialized) => {
+            onUpdateConceptDiagram(editingDiagramConcept.id, serialized);
+            setEditingDiagramConcept(null);
+          }}
+          onClose={() => setEditingDiagramConcept(null)}
+          onToast={onToast || (() => {})}
+        />
       )}
     </div>
   );

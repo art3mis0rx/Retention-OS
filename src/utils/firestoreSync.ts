@@ -102,6 +102,15 @@ const ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const DATE_REGEX = /^[0-9]{4}-[0-9]{2}-[0-9]{2}$/;
 const TIME_REGEX = /^[0-2][0-9]:[0-5][0-9]$/;
 const SEVERITIES: Severity[] = ['HIGH', 'MED', 'FIXED'];
+export const MAX_DIAGRAM_JSON_BYTES = 8192;
+
+function sanitizeDiagram(val: unknown): string {
+  if (typeof val !== 'string') return '';
+  const trimmed = val.trim();
+  if (!trimmed) return '';
+  if (utf8ByteLength(trimmed) > MAX_DIAGRAM_JSON_BYTES) return '';
+  return trimmed;
+}
 
 function clampStr(val: unknown, maxLen: number): string {
   return String(val ?? '').trim().slice(0, maxLen);
@@ -256,6 +265,7 @@ function buildUserProfilePayload(user: User, state: AppState, isCreate: boolean)
 }
 
 function buildConceptPayload(uid: string, c: Concept, isCreate: boolean) {
+  const diagram = sanitizeDiagram(c.diagram);
   const base = {
     ownerId: uid,
     sub: sanitizeSubject(c.sub),
@@ -268,6 +278,7 @@ function buildConceptPayload(uid: string, c: Concept, isCreate: boolean) {
     due: sanitizeOptionalDate(c.due),
     rc: clampInt(c.rc, 0, 1000, 0),
     doneAt: sanitizeOptionalDate(c.doneAt),
+    ...(diagram ? { diagram } : {}),
     updatedAt: serverTimestamp(),
   };
 
@@ -404,6 +415,7 @@ export async function loadOrInitializeUserCloudState(
   const concepts: Concept[] = conceptsSnap.docs.map((docSnap) => {
     const d = docSnap.data();
     const imgs = localImgsById.get(docSnap.id);
+    const diagram = sanitizeDiagram(d.diagram);
     return {
       id: docSnap.id,
       sub: sanitizeSubject(d.sub),
@@ -416,6 +428,7 @@ export async function loadOrInitializeUserCloudState(
       due: sanitizeOptionalDate(d.due),
       rc: clampInt(d.rc, 0, 1000, 0),
       ...(d.doneAt ? { doneAt: sanitizeOptionalDate(d.doneAt) } : {}),
+      ...(diagram ? { diagram } : {}),
       ...(imgs ? { imgs } : {}),
     };
   });
@@ -716,6 +729,24 @@ export async function updateConceptScheduleInCloud(
   }
 }
 
+export async function updateConceptDiagramInCloud(
+  uid: string,
+  conceptId: string,
+  diagram?: string,
+): Promise<void> {
+  const id = sanitizeDocId(conceptId);
+  const path = `users/${uid}/concepts/${id}`;
+  const safeDiagram = sanitizeDiagram(diagram);
+  try {
+    await updateDoc(doc(db, 'users', uid, 'concepts', id), {
+      diagram: safeDiagram,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
 export async function deleteConceptInCloud(uid: string, conceptId: string): Promise<void> {
   const id = sanitizeDocId(conceptId);
   const path = `users/${uid}/concepts/${id}`;
@@ -896,6 +927,7 @@ export async function fetchLearnerDetailForDeveloper(
 
   const concepts: Concept[] = conceptsSnap.docs.map((docSnap) => {
     const d = docSnap.data();
+    const diagram = sanitizeDiagram(d.diagram);
     return {
       id: docSnap.id,
       sub: sanitizeSubject(d.sub),
@@ -908,6 +940,7 @@ export async function fetchLearnerDetailForDeveloper(
       due: sanitizeOptionalDate(d.due),
       rc: clampInt(d.rc, 0, 1000, 0),
       ...(d.doneAt ? { doneAt: sanitizeOptionalDate(d.doneAt) } : {}),
+      ...(diagram ? { diagram } : {}),
     };
   });
 
@@ -1897,6 +1930,7 @@ export function estimateLocalStateCloudBytes(uid: string, state: AppState): numb
       due: c.due,
       rc: c.rc,
       doneAt: c.doneAt || '',
+      ...(c.diagram ? { diagram: c.diagram } : {}),
       createdAt: nowPlaceholder,
       updatedAt: nowPlaceholder,
     });
