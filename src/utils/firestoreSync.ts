@@ -19,6 +19,7 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import type {
   AccessControlRecord,
   AccessStatus,
+  AnnouncementReadRecord,
   AppState,
   BacklogEntry,
   Concept,
@@ -1624,6 +1625,17 @@ export async function deleteDeveloperAnnouncementByAdmin(
   const safeId = sanitizeDocId(announcementId);
   const path = `developerAnnouncements/${safeId}`;
   try {
+    // Best-effort cleanup of read receipt subcollection before deleting parent notice
+    const readsSnap = await getDocs(
+      query(collection(db, 'developerAnnouncements', safeId, 'reads'), limit(350)),
+    ).catch(() => null);
+    if (readsSnap && !readsSnap.empty) {
+      const batch = writeBatch(db);
+      readsSnap.docs.forEach((d) => batch.delete(d.ref));
+      await batch.commit().catch(() => {
+        // Proceed with deleting parent announcement even if child cleanup partially failed
+      });
+    }
     await deleteDoc(doc(db, 'developerAnnouncements', safeId));
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
@@ -2701,3 +2713,123 @@ export async function saveHiddenChangelogVersionsByDeveloper(
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
+
+// ============================================================================
+// Web Push Subscriptions (Per-Device Background Notifications)
+// ============================================================================
+
+export async function upsertPushSubscriptionInCloud(
+  user: User,
+  stream: StreamId,
+  payload: {
+    subId: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+  },
+): Promise<void> {
+  const safeSubId = sanitizeDocId(payload.subId);
+  const safeUid = sanitizeDocId(user.uid);
+  const safeStream: StreamId = isValidStreamId(stream) ? stream : DEFAULT_PREFS.stream;
+  const endpoint = clampStr(payload.endpoint, 1024);
+  const p256dh = clampStr(payload.p256dh, 256);
+  const auth = clampStr(payload.auth, 128);
+  if (!endpoint.startsWith('https://') || p256dh.length < 16 || auth.length < 8) {
+    throw new Error('Invalid push subscription returned by this browser.');
+  }
+
+  const path = `pushSubscriptions/${safeSubId}`;
+  const ref = doc(db, 'pushSubscriptions', safeSubId);
+  try {
+    try {
+      await setDoc(ref, {
+        ownerId: safeUid,
+        stream: safeStream,
+        endpoint,
+        p256dh,
+        auth,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      await updateDoc(ref, {
+        stream: safeStream,
+        endpoint,
+        p256dh,
+        auth,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deletePushSubscriptionInCloud(subId: string): Promise<void> {
+  const safeSubId = sanitizeDocId(subId);
+  const path = `pushSubscriptions/${safeSubId}`;
+  try {
+    await deleteDoc(doc(db, 'pushSubscriptions', safeSubId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+// ============================================================================
+// Announcement Read Receipts ("Seen by")
+// ============================================================================
+
+export async function recordAnnouncementReadInCloud(
+  user: User,
+  announcementId: string,
+  stream: StreamId,
+): Promise<void> {
+  const safeAnnId = sanitizeDocId(announcementId);
+  const safeUid = sanitizeDocId(user.uid);
+  const safeStream: StreamId = isValidStreamId(stream) ? stream : DEFAULT_PREFS.stream;
+  const displayName = clampStr(user.displayName || user.email?.split('@')[0] || 'Student', 120);
+  const email = clampStr(user.email || '', 254);
+
+  const path = `developerAnnouncements/${safeAnnId}/reads/${safeUid}`;
+  try {
+    await setDoc(doc(db, 'developerAnnouncements', safeAnnId, 'reads', safeUid), {
+      uid: safeUid,
+      displayName,
+      email,
+      stream: safeStream,
+      readAt: serverTimestamp(),
+    });
+  } catch {
+    // Immutable create: silently ignore if receipt already exists or user is offline
+  }
+}
+
+export async function fetchAnnouncementReadsForDeveloper(
+  announcementId: string,
+  maxRows = 150,
+): Promise<AnnouncementReadRecord[]> {
+  const safeAnnId = sanitizeDocId(announcementId);
+  const safeLimit = clampInt(maxRows, 1, 300, 150);
+  const path = `developerAnnouncements/${safeAnnId}/reads`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'developerAnnouncements', safeAnnId, 'reads'), limit(safeLimit)),
+    );
+    const items: AnnouncementReadRecord[] = snap.docs.map((d) => {
+      const data = d.data() as Record<string, unknown>;
+      const rawStream = typeof data.stream === 'string' ? data.stream : '';
+      return {
+        uid: clampStr(data.uid || d.id, 128),
+        displayName: clampStr(data.displayName || 'Student', 120),
+        email: clampStr(data.email || '', 254),
+        stream: isValidStreamId(rawStream) ? rawStream : DEFAULT_PREFS.stream,
+        readAtMs: parseTimestampMs(data.readAt),
+      };
+    });
+    return items.sort((a, b) => (b.readAtMs ?? 0) - (a.readAtMs ?? 0));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+

@@ -133,6 +133,14 @@ export interface DeveloperAnnouncementRecord {
   updatedAtMs: number | null;
 }
 
+export interface AnnouncementReadRecord {
+  uid: string;
+  displayName: string;
+  email: string;
+  stream: StreamId;
+  readAtMs: number | null;
+}
+
 export interface WidgetFeedRecord {
   token: string;
   ownerId: string;

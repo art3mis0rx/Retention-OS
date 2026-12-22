@@ -1,0 +1,226 @@
+import type { User } from 'firebase/auth';
+import type {
+  DeveloperAnnouncementPriority,
+  DeveloperAnnouncementScope,
+  StreamId,
+} from '../types';
+import {
+  deletePushSubscriptionInCloud,
+  upsertPushSubscriptionInCloud,
+} from './firestoreSync';
+
+export interface PushServerStatus {
+  enabled: boolean;
+  publicKey: string | null;
+}
+
+export interface PushBroadcastResult {
+  sent: number;
+  failed: number;
+  removed: number;
+  totalMatched: number;
+}
+
+export function isWebPushSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window &&
+    typeof crypto !== 'undefined' &&
+    Boolean(crypto.subtle)
+  );
+}
+
+export function isIosNonStandalone(): boolean {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent || '';
+  const isIos =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isIos) return false;
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true;
+  return !isStandalone;
+}
+
+function urlBase64ToUint8Array(base64String: string): ArrayBuffer {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const bytes = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; i += 1) {
+    bytes[i] = rawData.charCodeAt(i);
+  }
+  return bytes.buffer;
+}
+
+function arrayBufferToBase64Url(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+async function computePushSubId(endpoint: string): Promise<string> {
+  const encoded = new TextEncoder().encode(endpoint);
+  const digest = await crypto.subtle.digest('SHA-256', encoded);
+  const hex = Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  return `ps_${hex.slice(0, 32)}`;
+}
+
+export async function fetchPushServerStatus(): Promise<PushServerStatus> {
+  try {
+    const res = await fetch('/api/push/public-key', {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      return { enabled: false, publicKey: null };
+    }
+    const data = (await res.json()) as { enabled?: unknown; publicKey?: unknown };
+    if (data.enabled === true && typeof data.publicKey === 'string' && data.publicKey.length > 20) {
+      return { enabled: true, publicKey: data.publicKey };
+    }
+    return { enabled: false, publicKey: null };
+  } catch {
+    return { enabled: false, publicKey: null };
+  }
+}
+
+export async function getActivePushSubscription(): Promise<PushSubscription | null> {
+  if (!isWebPushSupported()) return null;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (!reg) return null;
+    return await reg.pushManager.getSubscription();
+  } catch {
+    return null;
+  }
+}
+
+export async function enablePushNotificationsForDevice(
+  user: User,
+  stream: StreamId,
+): Promise<void> {
+  if (!isWebPushSupported()) {
+    throw new Error('This browser does not support push notifications.');
+  }
+
+  const serverStatus = await fetchPushServerStatus();
+  if (!serverStatus.enabled || !serverStatus.publicKey) {
+    throw new Error('Push notifications are not configured on the server yet.');
+  }
+
+  const permission =
+    Notification.permission === 'granted'
+      ? 'granted'
+      : await Notification.requestPermission();
+  if (permission !== 'granted') {
+    throw new Error(
+      permission === 'denied'
+        ? 'Notifications are blocked in your browser settings.'
+        : 'Notification permission was dismissed.',
+    );
+  }
+
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) {
+    sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(serverStatus.publicKey),
+    });
+  }
+
+  const p256dhBuf = sub.getKey('p256dh');
+  const authBuf = sub.getKey('auth');
+  if (!p256dhBuf || !authBuf) {
+    throw new Error('Browser did not return valid push encryption keys.');
+  }
+
+  const subId = await computePushSubId(sub.endpoint);
+  await upsertPushSubscriptionInCloud(user, stream, {
+    subId,
+    endpoint: sub.endpoint,
+    p256dh: arrayBufferToBase64Url(p256dhBuf),
+    auth: arrayBufferToBase64Url(authBuf),
+  });
+}
+
+export async function disablePushNotificationsForDevice(): Promise<void> {
+  if (!isWebPushSupported()) return;
+  const sub = await getActivePushSubscription();
+  if (!sub) return;
+  const subId = await computePushSubId(sub.endpoint);
+  await sub.unsubscribe().catch(() => {
+    // Proceed to remove cloud subscription record regardless
+  });
+  await deletePushSubscriptionInCloud(subId).catch(() => {
+    // Ignore if already cleaned up server-side
+  });
+}
+
+export async function sendPushBroadcastByAdmin(
+  adminUser: User,
+  payload: {
+    scope: DeveloperAnnouncementScope;
+    targetStream?: StreamId | '';
+    targetUid?: string;
+    priority: DeveloperAnnouncementPriority;
+    title: string;
+    body: string;
+  },
+): Promise<PushBroadcastResult> {
+  const idToken = await adminUser.getIdToken();
+  const res = await fetch('/api/push/send', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<PushBroadcastResult> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not send push notification.');
+  }
+  return {
+    sent: Number(data.sent || 0),
+    failed: Number(data.failed || 0),
+    removed: Number(data.removed || 0),
+    totalMatched: Number(data.totalMatched || 0),
+  };
+}
+
+export async function sendTestPushToMyDevices(user: User): Promise<PushBroadcastResult> {
+  const idToken = await user.getIdToken();
+  const res = await fetch('/api/push/test', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = (await res.json().catch(() => ({}))) as Partial<PushBroadcastResult> & {
+    error?: string;
+  };
+  if (!res.ok) {
+    throw new Error(data.error || 'Could not send test push notification.');
+  }
+  return {
+    sent: Number(data.sent || 0),
+    failed: Number(data.failed || 0),
+    removed: Number(data.removed || 0),
+    totalMatched: Number(data.totalMatched || 0),
+  };
+}
+

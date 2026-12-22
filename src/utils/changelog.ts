@@ -40,6 +40,10 @@ export const CHANGELOG: ChangelogRelease[] = [
         text: "Added this What's New release history section inside About, with developer-only controls to delete or restore previous releases globally.",
       },
       {
+        tag: 'New',
+        text: 'Added opt-in device push notifications (Web Push with VAPID keys) with a 1-tap test push button, plus cloud-synced "Seen by" read receipts for developer announcements and personal messages.',
+      },
+      {
         tag: 'Improved',
         text: 'Restored the calm, structured About page layout to match the rest of the app.',
       },

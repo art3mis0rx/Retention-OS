@@ -907,6 +907,50 @@
         "updatedAt"
       ]
     },
+    "AnnouncementRead": {
+      "title": "AnnouncementRead",
+      "description": "Immutable per-student read receipt recorded when an approved student dismisses or reads a developer announcement or personal message.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name of the student who read the notice.",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Verified email of the student who read the notice (admin-only listing).",
+          "maxLength": 254
+        },
+        "stream": {
+          "type": "string",
+          "description": "Student academic stream at the time of reading.",
+          "enum": [
+            "science-pcm",
+            "science-pcb",
+            "science-pcmb",
+            "commerce",
+            "humanities",
+            "general"
+          ],
+          "maxLength": 24
+        },
+        "readAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the student first read or dismissed the notice."
+        }
+      },
+      "required": ["uid", "displayName", "email", "stream", "readAt"]
+    },
     "WidgetFeed": {
       "title": "WidgetFeed",
       "description": "Capability-token-protected read-only backlog snapshot for external home-screen widgets (e.g., KWGT on Android). Contains zero PII.",
@@ -1030,6 +1074,71 @@
         }
       },
       "required": ["hiddenVersions", "updatedBy", "updatedAt"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Per-device Web Push subscription endpoint and encryption keys opted in by an approved learner for background notifications.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owning learner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "stream": {
+          "type": "string",
+          "description": "Learner academic stream used for stream-targeted push broadcasts.",
+          "enum": [
+            "science-pcm",
+            "science-pcb",
+            "science-pcmb",
+            "commerce",
+            "humanities",
+            "general"
+          ],
+          "maxLength": 24
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "HTTPS Web Push service endpoint URL for this device.",
+          "minLength": 10,
+          "maxLength": 1024,
+          "pattern": "^https://"
+        },
+        "p256dh": {
+          "type": "string",
+          "description": "Base64url client public key for Web Push payload encryption.",
+          "minLength": 16,
+          "maxLength": 256
+        },
+        "auth": {
+          "type": "string",
+          "description": "Base64url authentication secret for Web Push payload encryption.",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this device subscribed."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when this device subscription was last refreshed."
+        }
+      },
+      "required": [
+        "ownerId",
+        "stream",
+        "endpoint",
+        "p256dh",
+        "auth",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -1053,9 +1162,17 @@
       "schema": { "$ref": "#/entities/DeveloperAnnouncement" },
       "description": "Developer broadcast announcements (all or stream-targeted) and strictly private personal messages to individual students."
     },
+    "/developerAnnouncements/{announcementId}/reads/{userId}": {
+      "schema": { "$ref": "#/entities/AnnouncementRead" },
+      "description": "Immutable read receipts written by approved students and readable only by the student (get own) or verified developer admin (list/delete)."
+    },
     "/widgetFeeds/{feedToken}": {
       "schema": { "$ref": "#/entities/WidgetFeed" },
       "description": "Unguessable 192-bit token-keyed read-only backlog snapshot for Android/KWGT home-screen widgets (no PII, no public listing)."
+    },
+    "/pushSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/PushSubscription" },
+      "description": "Per-device Web Push subscription records (owner read/write/delete, verified admin list/delete for targeted broadcasts)."
     },
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },

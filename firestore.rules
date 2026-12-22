@@ -407,6 +407,29 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isValidAnnouncementRead(data, userId) {
+      return data.keys().hasAll([
+        'uid',
+        'displayName',
+        'email',
+        'stream',
+        'readAt'
+      ])
+      && data.keys().hasOnly([
+        'uid',
+        'displayName',
+        'email',
+        'stream',
+        'readAt'
+      ])
+      && isValidId(data.uid)
+      && data.uid == userId
+      && data.displayName is string && data.displayName.size() <= 120
+      && data.email is string && data.email.size() <= 254
+      && isValidStream(data.stream)
+      && data.readAt is timestamp;
+    }
+
     function isValidWidgetFeed(data) {
       return data.keys().hasAll([
         'ownerId',
@@ -471,6 +494,37 @@ service cloud.firestore {
         && data.hiddenVersions[0].matches('^[a-zA-Z0-9._\\-]+$')
       ))
       && data.updatedBy is string && data.updatedBy.size() <= 254
+      && data.updatedAt is timestamp;
+    }
+
+    function isValidPushSubscription(data) {
+      return data.keys().hasAll([
+        'ownerId',
+        'stream',
+        'endpoint',
+        'p256dh',
+        'auth',
+        'createdAt',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId',
+        'stream',
+        'endpoint',
+        'p256dh',
+        'auth',
+        'createdAt',
+        'updatedAt'
+      ])
+      && isValidId(data.ownerId)
+      && isValidStream(data.stream)
+      && data.endpoint is string
+      && data.endpoint.size() >= 10
+      && data.endpoint.size() <= 1024
+      && data.endpoint.matches('^https://.+')
+      && data.p256dh is string && data.p256dh.size() >= 16 && data.p256dh.size() <= 256
+      && data.auth is string && data.auth.size() >= 8 && data.auth.size() <= 128
+      && data.createdAt is timestamp
       && data.updatedAt is timestamp;
     }
 
@@ -931,6 +985,26 @@ service cloud.firestore {
         ]);
 
       allow delete: if isAdmin() && isValidId(announcementId);
+
+      // Subcollection: Immutable per-student read receipts (strictly private list to admin only)
+      match /reads/{userId} {
+        allow get: if isSignedIn()
+          && isValidId(announcementId)
+          && isValidId(userId)
+          && (isOwner(userId) || isAdmin());
+        allow list: if isAdmin() && isValidId(announcementId);
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(announcementId)
+          && isValidId(userId)
+          && isValidAnnouncementRead(incoming(), userId)
+          && incoming().uid == request.auth.uid
+          && incoming().readAt == request.time
+          && isApprovedUser(request.auth.uid);
+
+        allow update: if false;
+        allow delete: if isAdmin() && isValidId(announcementId) && isValidId(userId);
+      }
     }
 
     // =========================================================================
@@ -975,6 +1049,47 @@ service cloud.firestore {
       allow delete: if isValidWidgetToken(feedToken) && (
         (isVerifiedUser() && existing().ownerId == request.auth.uid)
         || isAdmin()
+      );
+    }
+
+    // =========================================================================
+    // Collection Rules: /pushSubscriptions/{subId}
+    // Per-device Web Push endpoints (owner manages own device; admin lists/cleans up for broadcasts)
+    // =========================================================================
+    match /pushSubscriptions/{subId} {
+      allow get: if isSignedIn() && isValidId(subId) && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().ownerId == request.auth.uid || isAdmin()
+      );
+
+      allow create: if isVerifiedUser()
+        && isValidId(subId)
+        && isValidPushSubscription(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && isApprovedUser(request.auth.uid);
+
+      allow update: if isVerifiedUser()
+        && isValidId(subId)
+        && isValidPushSubscription(incoming())
+        && existing().ownerId == request.auth.uid
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isApprovedUser(request.auth.uid)
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'stream',
+          'endpoint',
+          'p256dh',
+          'auth',
+          'updatedAt'
+        ]);
+
+      allow delete: if isVerifiedUser() && isValidId(subId) && (
+        existing().ownerId == request.auth.uid || isAdmin()
       );
     }
 

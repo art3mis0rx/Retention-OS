@@ -33,6 +33,7 @@ import {
 import type {
   AccessControlRecord,
   AccessStatus,
+  AnnouncementReadRecord,
   DeveloperAnnouncementPriority,
   DeveloperAnnouncementRecord,
   DeveloperAnnouncementScope,
@@ -53,6 +54,7 @@ import {
   fetchAllAccessControlsForDeveloper,
   fetchAllDeveloperAnnouncementsForDeveloper,
   fetchAllDeveloperMessagesForDeveloper,
+  fetchAnnouncementReadsForDeveloper,
   fetchMyDeveloperMessages,
   formatBytesCompact,
   formatMegabytes,
@@ -76,6 +78,11 @@ import {
   getStreamConfig,
 } from '../utils/streams';
 import { DeveloperPerformancePanel } from './DeveloperPerformancePanel';
+import {
+  fetchPushServerStatus,
+  sendPushBroadcastByAdmin,
+  sendTestPushToMyDevices,
+} from '../utils/pushNotifications';
 
 interface DeveloperViewProps {
   googleUser: User;
@@ -665,6 +672,14 @@ function DeveloperAdminHub({
   const [broadcastBody, setBroadcastBody] = useState('');
   const [sendingBroadcast, setSendingBroadcast] = useState(false);
   const [busyAnnouncementId, setBusyAnnouncementId] = useState<string | null>(null);
+  const [pushServerEnabled, setPushServerEnabled] = useState<boolean | null>(null);
+  const [sendAsPush, setSendAsPush] = useState(true);
+  const [sendingTestPush, setSendingTestPush] = useState(false);
+  const [readsByAnnouncement, setReadsByAnnouncement] = useState<
+    Record<string, AnnouncementReadRecord[]>
+  >({});
+  const [expandedReadsId, setExpandedReadsId] = useState<string | null>(null);
+  const [loadingReadsId, setLoadingReadsId] = useState<string | null>(null);
 
   const loadAccess = useCallback(async () => {
     setLoadingAccess(true);
@@ -740,7 +755,12 @@ function DeveloperAdminHub({
     if (activeTab === 'storage' && !storageSummary && !loadingStorage) {
       void loadStorage(false);
     }
-  }, [activeTab, storageSummary, loadingStorage, loadStorage]);
+    if (activeTab === 'broadcasts' && pushServerEnabled === null) {
+      void fetchPushServerStatus().then((status) => {
+        setPushServerEnabled(status.enabled);
+      });
+    }
+  }, [activeTab, storageSummary, loadingStorage, loadStorage, pushServerEnabled]);
 
   const accessCounts = useMemo(() => {
     let pending = 0;
@@ -1066,27 +1086,62 @@ function DeveloperAdminHub({
       onToast('Select a student to receive this personal message');
       return;
     }
+    const draftScope = broadcastScope;
+    const draftStream = broadcastScope === 'stream' ? broadcastStream : '';
+    const draftTargetUid = broadcastScope === 'user' ? selectedRecipient?.uid || '' : '';
+    const draftTargetName = broadcastScope === 'user' ? selectedRecipient?.displayName || '' : '';
+    const draftTargetEmail = broadcastScope === 'user' ? selectedRecipient?.email || '' : '';
+    const draftPriority = broadcastPriority;
+    const draftTitle = broadcastTitle.trim();
+    const draftBody = broadcastBody.trim();
+    const shouldPush = sendAsPush && pushServerEnabled === true;
+
     setSendingBroadcast(true);
     try {
       await createDeveloperAnnouncementByAdmin(googleUser, {
-        targetScope: broadcastScope,
-        targetStream: broadcastScope === 'stream' ? broadcastStream : '',
-        targetUid: broadcastScope === 'user' ? selectedRecipient?.uid : '',
-        targetName: broadcastScope === 'user' ? selectedRecipient?.displayName : '',
-        targetEmail: broadcastScope === 'user' ? selectedRecipient?.email : '',
-        priority: broadcastPriority,
-        title: broadcastTitle.trim(),
-        body: broadcastBody.trim(),
+        targetScope: draftScope,
+        targetStream: draftStream,
+        targetUid: draftTargetUid,
+        targetName: draftTargetName,
+        targetEmail: draftTargetEmail,
+        priority: draftPriority,
+        title: draftTitle,
+        body: draftBody,
       });
+
+      let pushSuffix = '';
+      if (shouldPush) {
+        try {
+          const pushRes = await sendPushBroadcastByAdmin(googleUser, {
+            scope: draftScope,
+            targetStream: draftStream,
+            targetUid: draftTargetUid,
+            priority: draftPriority,
+            title: draftTitle,
+            body: draftBody,
+          });
+          if (pushRes.totalMatched === 0) {
+            pushSuffix = ' · No opted-in push devices yet';
+          } else {
+            pushSuffix = ` · Push sent to ${pushRes.sent}/${pushRes.totalMatched} device${pushRes.totalMatched === 1 ? '' : 's'}`;
+          }
+        } catch (pushErr) {
+          pushSuffix =
+            pushErr instanceof Error
+              ? ` · Push failed: ${pushErr.message}`
+              : ' · Push delivery failed';
+        }
+      }
+
       setBroadcastTitle('');
       setBroadcastBody('');
-      onToast(
-        broadcastScope === 'user'
-          ? `Personal message sent to ${selectedRecipient?.displayName || 'student'}`
-          : broadcastScope === 'stream'
+      const baseToast =
+        draftScope === 'user'
+          ? `Personal message sent to ${draftTargetName || 'student'}`
+          : draftScope === 'stream'
             ? `Broadcast sent to ${getStreamConfig(broadcastStream).shortLabel} students`
-            : 'Broadcast sent to all students',
-      );
+            : 'Broadcast sent to all students';
+      onToast(`${baseToast}${pushSuffix}`);
       await loadAnnouncements();
     } catch (err) {
       onToast(
@@ -1122,6 +1177,44 @@ function DeveloperAdminHub({
       onToast('Could not delete announcement');
     } finally {
       setBusyAnnouncementId(null);
+    }
+  };
+
+  const handleLoadAnnouncementReads = async (annId: string, forceRefresh = false) => {
+    if (!forceRefresh && expandedReadsId === annId) {
+      setExpandedReadsId(null);
+      return;
+    }
+    setExpandedReadsId(annId);
+    if (!forceRefresh && readsByAnnouncement[annId]) {
+      return;
+    }
+    setLoadingReadsId(annId);
+    try {
+      const list = await fetchAnnouncementReadsForDeveloper(annId, 150);
+      setReadsByAnnouncement((prev) => ({ ...prev, [annId]: list }));
+    } catch {
+      onToast('Could not load read receipts right now');
+    } finally {
+      setLoadingReadsId(null);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setSendingTestPush(true);
+    try {
+      const res = await sendTestPushToMyDevices(googleUser);
+      if (res.totalMatched === 0) {
+        onToast('Enable Device push notifications in Settings first');
+      } else if (res.sent > 0) {
+        onToast(`Test push delivered to ${res.sent} of your device${res.sent === 1 ? '' : 's'}`);
+      } else {
+        onToast('Test push failed — re-enable notifications in Settings');
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not send test push');
+    } finally {
+      setSendingTestPush(false);
     }
   };
 
@@ -2426,6 +2519,52 @@ function DeveloperAdminHub({
                 />
               </div>
 
+              {/* Optional Web Push Delivery */}
+              <div className="rounded-xl liquid-glass-inset px-3.5 py-3 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-900 dark:text-white">
+                      <Bell className="w-3.5 h-3.5 ui-accent-text shrink-0" />
+                      Also send lock-screen push notification
+                    </span>
+                    <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                      {pushServerEnabled === true
+                        ? 'Delivers to opted-in student devices even when Recall OS is closed.'
+                        : pushServerEnabled === false
+                          ? 'Add VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY on the server to enable background push.'
+                          : 'Checking push notification status...'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={sendAsPush && pushServerEnabled === true}
+                    disabled={pushServerEnabled !== true}
+                    onClick={() => setSendAsPush((v) => !v)}
+                    className="inline-flex items-center shrink-0 cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed mt-0.5"
+                  >
+                    <span
+                      className="ui-switch-track"
+                      data-checked={sendAsPush && pushServerEnabled === true}
+                    >
+                      <span className="ui-switch-thumb" />
+                    </span>
+                  </button>
+                </div>
+
+                {pushServerEnabled === true && (
+                  <button
+                    type="button"
+                    disabled={sendingTestPush}
+                    onClick={() => void handleSendTestPush()}
+                    className="w-full min-h-[34px] inline-flex items-center justify-center gap-1.5 ui-btn-secondary px-3 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                  >
+                    <Bell className="w-3.5 h-3.5" />
+                    {sendingTestPush ? 'Sending test...' : 'Send test push to my device'}
+                  </button>
+                )}
+              </div>
+
               <button
                 type="submit"
                 disabled={sendingBroadcast}
@@ -2602,6 +2741,78 @@ function DeveloperAdminHub({
                       <p className="text-xs text-slate-700 dark:text-slate-200 whitespace-pre-wrap leading-relaxed break-words">
                         {ann.body}
                       </p>
+
+                      {/* On-Demand Read Receipts ("Seen by") */}
+                      <div className="pt-2 border-t border-slate-900/10 dark:border-white/10 space-y-2">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleLoadAnnouncementReads(ann.id)}
+                            className="inline-flex items-center gap-1.5 text-[11px] font-bold ui-accent-text hover:opacity-80 transition-opacity cursor-pointer"
+                          >
+                            <Users className="w-3.5 h-3.5" />
+                            {expandedReadsId === ann.id
+                              ? 'Hide seen by'
+                              : readsByAnnouncement[ann.id]
+                                ? `Seen by (${readsByAnnouncement[ann.id].length})`
+                                : 'Seen by'}
+                          </button>
+                          {expandedReadsId === ann.id && (
+                            <button
+                              type="button"
+                              disabled={loadingReadsId === ann.id}
+                              onClick={() => void handleLoadAnnouncementReads(ann.id, true)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white cursor-pointer disabled:opacity-50"
+                            >
+                              <RefreshCw
+                                className={`w-3 h-3 ${loadingReadsId === ann.id ? 'animate-spin' : ''}`}
+                              />
+                              Refresh
+                            </button>
+                          )}
+                        </div>
+
+                        {expandedReadsId === ann.id && (
+                          loadingReadsId === ann.id ? (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              Loading read receipts...
+                            </p>
+                          ) : (readsByAnnouncement[ann.id]?.length ?? 0) === 0 ? (
+                            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                              {isPersonal
+                                ? `${ann.targetName || 'This student'} has not seen this message yet.`
+                                : 'No students have opened or dismissed this notice yet.'}
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              {readsByAnnouncement[ann.id].map((r) => (
+                                <div
+                                  key={r.uid}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/50 dark:bg-white/5 border border-slate-900/10 dark:border-white/10 px-2.5 py-1.5 text-[11px]"
+                                >
+                                  <div className="min-w-0 truncate">
+                                    <span className="font-bold text-slate-900 dark:text-white">
+                                      {r.displayName}
+                                    </span>
+                                    {r.email && (
+                                      <span className="text-slate-500 dark:text-slate-400">
+                                        {' '}({r.email})
+                                      </span>
+                                    )}
+                                    <span className="text-slate-400"> · </span>
+                                    <span className="text-slate-600 dark:text-slate-300">
+                                      {getStreamConfig(r.stream).shortLabel}
+                                    </span>
+                                  </div>
+                                  <span className="text-slate-500 dark:text-slate-400 shrink-0 tabular-nums">
+                                    {formatShortTime(r.readAtMs)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )
+                        )}
+                      </div>
                     </div>
                   );
                 })}

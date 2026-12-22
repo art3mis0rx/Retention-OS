@@ -121,6 +121,7 @@ import {
   formatStorageQuota,
   isDeveloperAccount,
   loadOrInitializeUserCloudState,
+  recordAnnouncementReadInCloud,
   saveHiddenChangelogVersionsByDeveloper,
   subscribeToHiddenChangelogVersions,
   subscribeToMyAccessControl,
@@ -458,25 +459,41 @@ export default function App() {
 
   const markAnnouncementSeen = useCallback(
     (id: string) => {
+      let newlySeen = false;
       setSeenAnnouncementIds((prev) => {
         if (prev.has(id)) return prev;
+        newlySeen = true;
         const next = new Set(prev);
         next.add(id);
         persistSeenAnnouncementIds(next);
         return next;
       });
+      if (newlySeen && !isDevAdmin && googleUser && hasAppAccess) {
+        void recordAnnouncementReadInCloud(googleUser, id, state.prefs.stream);
+      }
     },
-    [persistSeenAnnouncementIds],
+    [persistSeenAnnouncementIds, isDevAdmin, googleUser, hasAppAccess, state.prefs.stream],
   );
 
   const markAllAnnouncementsSeen = useCallback(() => {
+    const newlySeenIds: string[] = [];
     setSeenAnnouncementIds((prev) => {
       const next = new Set(prev);
-      devAnnouncements.forEach((a) => next.add(a.id));
+      devAnnouncements.forEach((a) => {
+        if (!next.has(a.id)) {
+          newlySeenIds.push(a.id);
+          next.add(a.id);
+        }
+      });
       persistSeenAnnouncementIds(next);
       return next;
     });
-  }, [devAnnouncements, persistSeenAnnouncementIds]);
+    if (!isDevAdmin && googleUser && hasAppAccess && newlySeenIds.length > 0) {
+      newlySeenIds.forEach((id) => {
+        void recordAnnouncementReadInCloud(googleUser, id, state.prefs.stream);
+      });
+    }
+  }, [devAnnouncements, persistSeenAnnouncementIds, isDevAdmin, googleUser, hasAppAccess, state.prefs.stream]);
 
   const unseenAnnouncements = useMemo(() => {
     if (isDevAdmin) return [];

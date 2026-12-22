@@ -1,7 +1,9 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Bell,
+  BellOff,
+  BellRing,
   Calendar,
   CheckCircle2,
   Download,
@@ -61,6 +63,15 @@ import { GlassLabLockModal, LiquidGlassLabPanel } from './LiquidGlassLab';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { DeveloperPerformancePanel } from './DeveloperPerformancePanel';
 import { BacklogWidgetFeedCard } from './BacklogWidgetFeedCard';
+import {
+  disablePushNotificationsForDevice,
+  enablePushNotificationsForDevice,
+  fetchPushServerStatus,
+  getActivePushSubscription,
+  isIosNonStandalone,
+  isWebPushSupported,
+  sendTestPushToMyDevices,
+} from '../utils/pushNotifications';
 
 interface SettingsViewProps {
   state: AppState;
@@ -132,6 +143,83 @@ export function SettingsView({
   const [lockModalOpen, setLockModalOpen] = useState(false);
   const [labUnlocked, setLabUnlocked] = useState(false);
   const [devPanelOpen, setDevPanelOpen] = useState(false);
+
+  // Per-device background Web Push state
+  const pushSupported = isWebPushSupported();
+  const iosNeedsInstall = isIosNonStandalone();
+  const [pushServerEnabled, setPushServerEnabled] = useState<boolean | null>(null);
+  const [pushActive, setPushActive] = useState(false);
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(
+    () => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'),
+  );
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!pushSupported) {
+      setPushServerEnabled(false);
+      return;
+    }
+    void Promise.all([fetchPushServerStatus(), getActivePushSubscription()]).then(
+      ([status, sub]) => {
+        if (cancelled) return;
+        setPushServerEnabled(status.enabled);
+        setPushActive(Boolean(sub));
+        if (typeof Notification !== 'undefined') {
+          setPushPermission(Notification.permission);
+        }
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [pushSupported, googleUser?.uid]);
+
+  const handleTogglePush = async () => {
+    if (!googleUser) {
+      onToast('Sign in with Google first to enable notifications');
+      return;
+    }
+    setPushBusy(true);
+    try {
+      if (pushActive) {
+        await disablePushNotificationsForDevice();
+        setPushActive(false);
+        onToast('Push notifications turned off on this device');
+      } else {
+        await enablePushNotificationsForDevice(googleUser, state.prefs.stream);
+        setPushActive(true);
+        setPushPermission('granted');
+        onToast('Push notifications enabled on this device');
+      }
+    } catch (err) {
+      if (typeof Notification !== 'undefined') {
+        setPushPermission(Notification.permission);
+      }
+      onToast(
+        err instanceof Error ? err.message : 'Could not update notification settings',
+      );
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    if (!googleUser) return;
+    setPushBusy(true);
+    try {
+      const res = await sendTestPushToMyDevices(googleUser);
+      if (res.sent > 0) {
+        onToast(`Test push sent to ${res.sent} device${res.sent === 1 ? '' : 's'}`);
+      } else {
+        onToast('No active push subscription found for this account yet');
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not send test push');
+    } finally {
+      setPushBusy(false);
+    }
+  };
 
   const isDevAdmin = isDeveloperAccount(googleUser);
 
@@ -804,6 +892,92 @@ export function SettingsView({
                       Sign out
                     </button>
                   </>
+                )}
+              </div>
+            </div>
+
+            {/* Background Web Push Notifications */}
+            <div className="pt-4 border-t border-slate-900/10 dark:border-white/12 space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <span className="inline-flex items-center gap-1.5 text-sm font-bold text-slate-900 dark:text-white">
+                    {pushActive ? (
+                      <BellRing className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    ) : (
+                      <BellOff className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0" />
+                    )}
+                    Device push notifications
+                  </span>
+                  <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Receive developer announcements and personal notes on this device—even when the app is closed.
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {pushActive && pushServerEnabled === true && googleUser && (
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={() => void handleSendTestPush()}
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 ui-btn-tonal px-3.5 py-2 text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                    >
+                      <BellRing className="w-3.5 h-3.5" />
+                      Send test
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    disabled={
+                      pushBusy ||
+                      !pushSupported ||
+                      !googleUser ||
+                      (!pushActive && pushServerEnabled !== true) ||
+                      (!pushActive && pushPermission === 'denied')
+                    }
+                    onClick={() => void handleTogglePush()}
+                    className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-bold whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                      pushActive ? 'ui-btn-secondary' : 'ui-btn-primary'
+                    }`}
+                  >
+                    {pushActive ? <BellOff className="w-3.5 h-3.5" /> : <BellRing className="w-3.5 h-3.5" />}
+                    {pushBusy
+                      ? 'Updating...'
+                      : pushActive
+                        ? 'Turn off'
+                        : 'Enable on this device'}
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl liquid-glass-inset px-3.5 py-2.5 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                {!pushSupported ? (
+                  iosNeedsInstall ? (
+                    <span>
+                      On iPhone or iPad, tap <strong>Share → Add to Home Screen</strong> first, then open Recall OS from your home screen to enable push notifications.
+                    </span>
+                  ) : (
+                    <span>
+                      This browser does not support background Web Push. Use Chrome or Edge on desktop/Android, or install the app to your home screen.
+                    </span>
+                  )
+                ) : pushActive ? (
+                  <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                    Active on this device. Install Recall OS from Chrome for the most reliable lock-screen delivery.
+                  </span>
+                ) : pushPermission === 'denied' ? (
+                  <span className="text-rose-700 dark:text-rose-300">
+                    Notifications are blocked in your browser settings. Allow notifications for this site in Chrome settings, then try again.
+                  </span>
+                ) : pushServerEnabled === false ? (
+                  <span>
+                    Waiting for server setup: the developer needs to configure <span className="font-mono">VAPID_PUBLIC_KEY</span> and <span className="font-mono">VAPID_PRIVATE_KEY</span> environment variables to turn on background push.
+                  </span>
+                ) : !googleUser ? (
+                  <span>Sign in with Google above to subscribe this device.</span>
+                ) : (
+                  <span>
+                    Off on this device. Turn it on to receive important broadcasts and personal notes right away.
+                  </span>
                 )}
               </div>
             </div>
