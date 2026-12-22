@@ -167,6 +167,61 @@ export async function disablePushNotificationsForDevice(): Promise<void> {
   });
 }
 
+export const PUSH_TOPIC_PRESETS = [
+  'Exam Update',
+  'Sunday Drill',
+  'Study Reminder',
+  'Schedule Change',
+  'New Feature',
+  'Personal Note',
+] as const;
+
+const PUSH_STREAM_SHORT_LABELS: Record<string, string> = {
+  'science-pcm': 'Science PCM',
+  'science-pcb': 'Science PCB',
+  'science-pcmb': 'Science PCMB',
+  commerce: 'Commerce',
+  humanities: 'Humanities',
+  general: 'General',
+};
+
+export function resolvePushTopicLabel(params: {
+  scope: DeveloperAnnouncementScope;
+  targetStream?: StreamId | '';
+  priority: DeveloperAnnouncementPriority;
+  topic?: string;
+}): string {
+  const customTopic = (params.topic || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 40);
+  const baseTopic =
+    customTopic ||
+    (params.scope === 'user'
+      ? 'Personal'
+      : params.scope === 'stream' && params.targetStream
+        ? PUSH_STREAM_SHORT_LABELS[params.targetStream] || 'Stream Update'
+        : 'Announcement');
+
+  if (params.priority === 'urgent') {
+    return baseTopic.toLowerCase().includes('urgent') ? baseTopic : `URGENT · ${baseTopic}`;
+  }
+  if (params.priority === 'important') {
+    return baseTopic.toLowerCase().includes('important') ? baseTopic : `Important · ${baseTopic}`;
+  }
+  return baseTopic;
+}
+
+export function formatPushNotificationTitle(params: {
+  scope: DeveloperAnnouncementScope;
+  targetStream?: StreamId | '';
+  priority: DeveloperAnnouncementPriority;
+  topic?: string;
+  title: string;
+}): string {
+  const topicLabel = resolvePushTopicLabel(params);
+  const cleanTitle = params.title.replace(/[\r\n\t]+/g, ' ').trim();
+  if (!cleanTitle) return topicLabel;
+  return `${topicLabel} — ${cleanTitle}`.slice(0, 140);
+}
+
 export async function sendPushBroadcastByAdmin(
   adminUser: User,
   payload: {
@@ -174,6 +229,7 @@ export async function sendPushBroadcastByAdmin(
     targetStream?: StreamId | '';
     targetUid?: string;
     priority: DeveloperAnnouncementPriority;
+    topic?: string;
     title: string;
     body: string;
   },

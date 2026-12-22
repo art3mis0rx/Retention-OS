@@ -115,9 +115,50 @@ function getPushConfig(): {
   }
 }
 
+const PUSH_STREAM_SHORT_LABELS: Record<string, string> = {
+  'science-pcm': 'Science PCM',
+  'science-pcb': 'Science PCB',
+  'science-pcmb': 'Science PCMB',
+  commerce: 'Commerce',
+  humanities: 'Humanities',
+  general: 'General',
+};
+
 function sanitizeShortText(val: unknown, maxLen: number): string {
   if (typeof val !== 'string') return '';
   return val.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen);
+}
+
+function sanitizeNotificationBody(val: unknown, maxLen: number): string {
+  if (typeof val !== 'string') return '';
+  return val
+    .replace(/\r\n/g, '\n')
+    .replace(/\t+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function resolvePushTopicLabel(
+  scope: string,
+  targetStream: string,
+  priority: string,
+  rawTopic: string,
+): string {
+  const baseTopic =
+    rawTopic ||
+    (scope === 'user'
+      ? 'Personal'
+      : scope === 'stream'
+        ? PUSH_STREAM_SHORT_LABELS[targetStream] || 'Stream Update'
+        : 'Announcement');
+  if (priority === 'urgent') {
+    return baseTopic.toLowerCase().includes('urgent') ? baseTopic : `URGENT · ${baseTopic}`;
+  }
+  if (priority === 'important') {
+    return baseTopic.toLowerCase().includes('important') ? baseTopic : `Important · ${baseTopic}`;
+  }
+  return baseTopic;
 }
 
 function isSafePushEndpoint(rawUrl: string): boolean {
@@ -488,9 +529,11 @@ export default async function handler(req: ReqLike, res: ResLike) {
       return res.status(200).json({ sent: 0, failed: 0, removed: 0, totalMatched: 0 });
     }
     const payload = JSON.stringify({
-      title: 'Recall OS test notification',
-      body: 'Lock-screen push notifications are working on this device.',
+      title: 'Test Alert — Recall OS Push Works',
+      topic: 'Test Alert',
+      body: 'Real announcements appear like this with the topic and full message—separate from Chrome\'s "Tap to copy URL" bar.',
       priority: 'important',
+      timestamp: Date.now(),
       url: '/',
       tag: `recall-os-test-${Date.now()}`,
     });
@@ -508,8 +551,9 @@ export default async function handler(req: ReqLike, res: ResLike) {
     typeof body.priority === 'string' && ALLOWED_PUSH_PRIORITIES.has(body.priority)
       ? body.priority
       : 'info';
+  const safeTopic = sanitizeShortText(body.topic, 40);
   const safeTitle = sanitizeShortText(body.title, 120);
-  const safeBody = sanitizeShortText(body.body, 400);
+  const safeBody = sanitizeNotificationBody(body.body, 500);
 
   if (!safeTitle || !safeBody) {
     return res.status(400).json({ error: 'Both notification title and message are required.' });
@@ -533,10 +577,15 @@ export default async function handler(req: ReqLike, res: ResLike) {
     return true;
   });
 
+  const topicLabel = resolvePushTopicLabel(safeScope, safeStream, safePriority, safeTopic);
+  const displayTitle = `${topicLabel} — ${safeTitle}`.slice(0, 140);
+
   const payload = JSON.stringify({
-    title: safeTitle,
+    title: displayTitle,
+    topic: topicLabel,
     body: safeBody,
     priority: safePriority,
+    timestamp: Date.now(),
     url: '/',
     tag: `recall-os-${safeScope}-${Date.now()}`,
   });

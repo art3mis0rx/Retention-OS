@@ -32,9 +32,50 @@ const STREAM_LABELS: Record<string, string> = {
   general: 'Competitive / General Studies (Quantitative Aptitude, Logical Reasoning, Verbal & English, General Awareness)',
 };
 
+const PUSH_STREAM_SHORT_LABELS: Record<string, string> = {
+  'science-pcm': 'Science PCM',
+  'science-pcb': 'Science PCB',
+  'science-pcmb': 'Science PCMB',
+  commerce: 'Commerce',
+  humanities: 'Humanities',
+  general: 'General',
+};
+
 function sanitizeShortText(val: unknown, maxLen: number, fallback = ''): string {
   if (typeof val !== 'string') return fallback;
   return val.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen) || fallback;
+}
+
+function sanitizeNotificationBody(val: unknown, maxLen: number): string {
+  if (typeof val !== 'string') return '';
+  return val
+    .replace(/\r\n/g, '\n')
+    .replace(/\t+/g, ' ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim()
+    .slice(0, maxLen);
+}
+
+function resolvePushTopicLabel(
+  scope: string,
+  targetStream: string,
+  priority: string,
+  rawTopic: string,
+): string {
+  const baseTopic =
+    rawTopic ||
+    (scope === 'user'
+      ? 'Personal'
+      : scope === 'stream'
+        ? PUSH_STREAM_SHORT_LABELS[targetStream] || 'Stream Update'
+        : 'Announcement');
+  if (priority === 'urgent') {
+    return baseTopic.toLowerCase().includes('urgent') ? baseTopic : `URGENT · ${baseTopic}`;
+  }
+  if (priority === 'important') {
+    return baseTopic.toLowerCase().includes('important') ? baseTopic : `Important · ${baseTopic}`;
+  }
+  return baseTopic;
 }
 
 function createStudentAiClient(rawApiKey: string): GoogleGenAI {
@@ -494,6 +535,7 @@ async function startServer() {
       targetStream = '',
       targetUid = '',
       priority = 'info',
+      topic = '',
       title = '',
       body = '',
     } = (req.body ?? {}) as Record<string, unknown>;
@@ -503,8 +545,9 @@ async function startServer() {
     const safeTargetUid = typeof targetUid === 'string' ? targetUid.trim() : '';
     const safePriority =
       typeof priority === 'string' && ALLOWED_PUSH_PRIORITIES.has(priority) ? priority : 'info';
+    const safeTopic = sanitizeShortText(topic, 40);
     const safeTitle = sanitizeShortText(title, 120);
-    const safeBody = sanitizeShortText(body, 400);
+    const safeBody = sanitizeNotificationBody(body, 500);
 
     if (!safeTitle || !safeBody) {
       return res.status(400).json({ error: 'Both notification title and message are required.' });
@@ -529,10 +572,15 @@ async function startServer() {
       return true;
     });
 
+    const topicLabel = resolvePushTopicLabel(safeScope, safeStream, safePriority, safeTopic);
+    const displayTitle = `${topicLabel} — ${safeTitle}`.slice(0, 140);
+
     const notificationPayload = JSON.stringify({
-      title: safeTitle,
+      title: displayTitle,
+      topic: topicLabel,
       body: safeBody,
       priority: safePriority,
+      timestamp: Date.now(),
       url: '/',
       tag: `recall-os-${safeScope}-${Date.now()}`,
     });
@@ -628,9 +676,11 @@ async function startServer() {
     }
 
     const notificationPayload = JSON.stringify({
-      title: 'Recall OS test notification',
-      body: 'Lock-screen push notifications are working on this device.',
+      title: 'Test Alert — Recall OS Push Works',
+      topic: 'Test Alert',
+      body: 'Real announcements appear like this with the topic and full message—separate from Chrome\'s "Tap to copy URL" bar.',
       priority: 'important',
+      timestamp: Date.now(),
       url: '/',
       tag: `recall-os-test-${Date.now()}`,
     });

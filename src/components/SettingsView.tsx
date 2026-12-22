@@ -210,7 +210,9 @@ export function SettingsView({
     try {
       const res = await sendTestPushToMyDevices(googleUser);
       if (res.sent > 0) {
-        onToast(`Test push sent to ${res.sent} device${res.sent === 1 ? '' : 's'}`);
+        onToast(
+          `Test push sent to ${res.sent} device${res.sent === 1 ? '' : 's'} — look for "Test Alert — Recall OS Push Works"`,
+        );
       } else {
         onToast('No active push subscription found for this account yet');
       }
@@ -962,7 +964,7 @@ export function SettingsView({
                   )
                 ) : pushActive ? (
                   <span className="font-semibold text-emerald-700 dark:text-emerald-300">
-                    Active on this device. Install Recall OS from Chrome for the most reliable lock-screen delivery.
+                    Active on this device. Real alerts show the topic and full message—separate from Chrome/JioSphere&apos;s &ldquo;Tap to copy the URL for this app&rdquo; bar.
                   </span>
                 ) : pushPermission === 'denied' ? (
                   <span className="text-rose-700 dark:text-rose-300">

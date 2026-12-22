@@ -79,7 +79,9 @@ import {
 } from '../utils/streams';
 import { DeveloperPerformancePanel } from './DeveloperPerformancePanel';
 import {
+  PUSH_TOPIC_PRESETS,
   fetchPushServerStatus,
+  formatPushNotificationTitle,
   sendPushBroadcastByAdmin,
   sendTestPushToMyDevices,
 } from '../utils/pushNotifications';
@@ -668,6 +670,8 @@ function DeveloperAdminHub({
   const [broadcastStudentQuery, setBroadcastStudentQuery] = useState<string>('');
   const [broadcastPriority, setBroadcastPriority] =
     useState<DeveloperAnnouncementPriority>('info');
+  const [broadcastTopicPreset, setBroadcastTopicPreset] = useState<string>('');
+  const [broadcastCustomTopic, setBroadcastCustomTopic] = useState<string>('');
   const [broadcastTitle, setBroadcastTitle] = useState('');
   const [broadcastBody, setBroadcastBody] = useState('');
   const [sendingBroadcast, setSendingBroadcast] = useState(false);
@@ -1092,8 +1096,19 @@ function DeveloperAdminHub({
     const draftTargetName = broadcastScope === 'user' ? selectedRecipient?.displayName || '' : '';
     const draftTargetEmail = broadcastScope === 'user' ? selectedRecipient?.email || '' : '';
     const draftPriority = broadcastPriority;
+    const draftTopic = (
+      broadcastTopicPreset === '__custom__' ? broadcastCustomTopic : broadcastTopicPreset
+    )
+      .replace(/[\r\n\t]+/g, ' ')
+      .trim()
+      .slice(0, 40);
     const draftTitle = broadcastTitle.trim();
     const draftBody = broadcastBody.trim();
+    const storedTitle = (
+      draftTopic && !draftTitle.toLowerCase().startsWith(draftTopic.toLowerCase())
+        ? `${draftTopic}: ${draftTitle}`
+        : draftTitle
+    ).slice(0, 160);
     const shouldPush = sendAsPush && pushServerEnabled === true;
 
     setSendingBroadcast(true);
@@ -1105,7 +1120,7 @@ function DeveloperAdminHub({
         targetName: draftTargetName,
         targetEmail: draftTargetEmail,
         priority: draftPriority,
-        title: draftTitle,
+        title: storedTitle,
         body: draftBody,
       });
 
@@ -1117,6 +1132,7 @@ function DeveloperAdminHub({
             targetStream: draftStream,
             targetUid: draftTargetUid,
             priority: draftPriority,
+            topic: draftTopic || undefined,
             title: draftTitle,
             body: draftBody,
           });
@@ -1131,8 +1147,12 @@ function DeveloperAdminHub({
               ? ` · Push failed: ${pushErr.message}`
               : ' · Push delivery failed';
         }
+      } else if (pushServerEnabled === true && !sendAsPush) {
+        pushSuffix = ' · Lock-screen push was off (in-app only)';
       }
 
+      setBroadcastTopicPreset('');
+      setBroadcastCustomTopic('');
       setBroadcastTitle('');
       setBroadcastBody('');
       const baseToast =
@@ -1207,7 +1227,9 @@ function DeveloperAdminHub({
       if (res.totalMatched === 0) {
         onToast('Enable Device push notifications in Settings first');
       } else if (res.sent > 0) {
-        onToast(`Test push delivered to ${res.sent} of your device${res.sent === 1 ? '' : 's'}`);
+        onToast(
+          `Test push sent to ${res.sent} device${res.sent === 1 ? '' : 's'} — look for "Test Alert — Recall OS Push Works"`,
+        );
       } else {
         onToast('Test push failed — re-enable notifications in Settings');
       }
@@ -2475,6 +2497,49 @@ function DeveloperAdminHub({
                 </div>
               </div>
 
+              {/* Topic (shown on lock-screen push & in-app title) */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="broadcast-topic-select"
+                  className="block text-xs font-bold text-slate-700 dark:text-slate-200"
+                >
+                  Topic <span className="font-normal text-slate-500 dark:text-slate-400">(optional)</span>
+                </label>
+                <select
+                  id="broadcast-topic-select"
+                  value={broadcastTopicPreset}
+                  onChange={(e) => setBroadcastTopicPreset(e.target.value)}
+                  className="w-full min-h-[42px] px-3 py-2 text-xs font-semibold ui-input cursor-pointer"
+                >
+                  <option value="">
+                    Auto (
+                    {broadcastScope === 'user'
+                      ? 'Personal'
+                      : broadcastScope === 'stream'
+                        ? getStreamConfig(broadcastStream).shortLabel
+                        : 'Announcement'}
+                    )
+                  </option>
+                  {PUSH_TOPIC_PRESETS.map((preset) => (
+                    <option key={preset} value={preset}>
+                      {preset}
+                    </option>
+                  ))}
+                  <option value="__custom__">Custom topic...</option>
+                </select>
+                {broadcastTopicPreset === '__custom__' && (
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={broadcastCustomTopic}
+                    onChange={(e) => setBroadcastCustomTopic(e.target.value)}
+                    placeholder="e.g. Mock Test 4, Doubt Session"
+                    aria-label="Custom notification topic"
+                    className="w-full min-h-[40px] px-3.5 py-2 text-xs ui-input"
+                  />
+                )}
+              </div>
+
               {/* Title */}
               <div className="space-y-1.5">
                 <label
@@ -2551,6 +2616,58 @@ function DeveloperAdminHub({
                     </span>
                   </button>
                 </div>
+
+                {/* Live Lock-Screen Notification Preview */}
+                {(() => {
+                  const activeTopic = (
+                    broadcastTopicPreset === '__custom__'
+                      ? broadcastCustomTopic
+                      : broadcastTopicPreset
+                  ).trim();
+                  const previewTitle = formatPushNotificationTitle({
+                    scope: broadcastScope,
+                    targetStream: broadcastScope === 'stream' ? broadcastStream : '',
+                    priority: broadcastPriority,
+                    topic: activeTopic || undefined,
+                    title: broadcastTitle.trim() || 'Your headline appears here',
+                  });
+                  const previewBody =
+                    broadcastBody.trim() ||
+                    'Your full message appears here on the student lock screen.';
+                  return (
+                    <div className="pt-1 space-y-1.5">
+                      <p className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                        Student lock-screen preview
+                      </p>
+                      <div className="rounded-xl border border-slate-900/12 dark:border-white/15 bg-white/85 dark:bg-slate-900/80 px-3 py-2.5 shadow-sm space-y-1">
+                        <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+                          <img
+                            src="/pwa-192x192.png"
+                            alt=""
+                            className="w-4 h-4 rounded-sm shrink-0"
+                          />
+                          <span className="font-semibold text-slate-700 dark:text-slate-200 truncate">
+                            JEE Recall
+                          </span>
+                          <span>·</span>
+                          <span>now</span>
+                        </div>
+                        <p className="text-xs font-bold text-slate-900 dark:text-white leading-snug break-words">
+                          {previewTitle}
+                        </p>
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-snug line-clamp-3 whitespace-pre-line break-words">
+                          {previewBody}
+                        </p>
+                        <p className="pt-0.5 text-[11px] font-bold ui-accent-text">
+                          Open Recall OS
+                        </p>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                        Chrome/JioSphere&apos;s &ldquo;Tap to copy the URL for this app&rdquo; bar is built into the browser—real Recall OS alerts arrive separately like the preview above.
+                      </p>
+                    </div>
+                  );
+                })()}
 
                 {pushServerEnabled === true && (
                   <button

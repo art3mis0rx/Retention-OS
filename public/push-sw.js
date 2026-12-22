@@ -7,6 +7,48 @@ function normalizePushUrl(rawUrl) {
   return trimmed.slice(0, 200);
 }
 
+function buildDisplayTitle(payload) {
+  const rawTitle =
+    typeof payload.title === 'string' && payload.title.trim()
+      ? payload.title.trim().slice(0, 140)
+      : 'Recall OS Update';
+  const topic =
+    typeof payload.topic === 'string' && payload.topic.trim()
+      ? payload.topic.trim().slice(0, 48)
+      : '';
+  const priority =
+    payload.priority === 'urgent'
+      ? 'URGENT'
+      : payload.priority === 'important'
+        ? 'Important'
+        : '';
+
+  // If the server already prefixed the topic/priority into title, keep it clean without duplicating
+  if (rawTitle.includes(' — ') || rawTitle.startsWith('URGENT ·') || rawTitle.startsWith('Important ·')) {
+    return rawTitle;
+  }
+
+  const labelParts = [];
+  if (priority && (!topic || !topic.toLowerCase().includes(priority.toLowerCase()))) {
+    labelParts.push(priority);
+  }
+  if (topic) {
+    labelParts.push(topic);
+  }
+
+  if (labelParts.length === 0) {
+    return rawTitle;
+  }
+  return `${labelParts.join(' · ')} — ${rawTitle}`.slice(0, 140);
+}
+
+function buildDisplayBody(payload) {
+  if (typeof payload.body === 'string' && payload.body.trim()) {
+    return payload.body.replace(/\r\n/g, '\n').trim().slice(0, 500);
+  }
+  return 'Open Recall OS to read the full update.';
+}
+
 self.addEventListener('push', (event) => {
   let payload = {};
   if (event.data) {
@@ -21,32 +63,33 @@ self.addEventListener('push', (event) => {
     }
   }
 
-  const title =
-    typeof payload.title === 'string' && payload.title.trim()
-      ? payload.title.trim().slice(0, 120)
-      : 'Recall OS Update';
-  const body =
-    typeof payload.body === 'string' && payload.body.trim()
-      ? payload.body.trim().slice(0, 400)
-      : 'You have a new announcement in Recall OS.';
+  const title = buildDisplayTitle(payload);
+  const body = buildDisplayBody(payload);
   const targetUrl = normalizePushUrl(payload.url);
   const tag =
     typeof payload.tag === 'string' && payload.tag.trim()
       ? payload.tag.trim().slice(0, 64)
       : 'recall-os-announcement';
   const isUrgent = payload.priority === 'urgent';
+  const timestamp =
+    typeof payload.timestamp === 'number' && Number.isFinite(payload.timestamp)
+      ? payload.timestamp
+      : Date.now();
 
-  event.waitUntil(
-    self.registration.showNotification(title, {
-      body,
-      icon: '/pwa-192x192.png',
-      badge: '/pwa-192x192.png',
-      tag,
-      renotify: true,
-      requireInteraction: isUrgent,
-      data: { url: targetUrl },
-    }),
-  );
+  const options = {
+    body,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    tag,
+    timestamp,
+    renotify: true,
+    requireInteraction: isUrgent,
+    vibrate: isUrgent ? [200, 100, 200] : [100, 50, 100],
+    actions: [{ action: 'open', title: 'Open Recall OS' }],
+    data: { url: targetUrl, topic: typeof payload.topic === 'string' ? payload.topic : '' },
+  };
+
+  event.waitUntil(self.registration.showNotification(title, options));
 });
 
 self.addEventListener('notificationclick', (event) => {

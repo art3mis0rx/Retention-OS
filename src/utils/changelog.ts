@@ -45,6 +45,10 @@ export const CHANGELOG: ChangelogRelease[] = [
       },
       {
         tag: 'Improved',
+        text: 'Push notifications now display clear topic and priority headers, readable multi-line messages, an Open Recall OS action button, and a live lock-screen preview inside Developer Broadcasts.',
+      },
+      {
+        tag: 'Improved',
         text: 'Restored the calm, structured About page layout to match the rest of the app.',
       },
       {
