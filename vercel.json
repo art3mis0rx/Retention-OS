@@ -2,9 +2,24 @@
   "functions": {
     "api/widget/backlog.ts": {
       "includeFiles": "{firebase-applet-config.json,api/fonts/**}"
+    },
+    "api/push/index.ts": {
+      "includeFiles": "firebase-applet-config.json"
     }
   },
   "rewrites": [
+    {
+      "source": "/api/push/public-key",
+      "destination": "/api/push?action=public-key"
+    },
+    {
+      "source": "/api/push/send",
+      "destination": "/api/push?action=send"
+    },
+    {
+      "source": "/api/push/test",
+      "destination": "/api/push?action=test"
+    },
     {
       "source": "/api/widget/backlog/:token/chart.png",
       "destination": "/api/widget/backlog?token=:token&format=png"

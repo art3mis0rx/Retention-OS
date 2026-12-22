@@ -1,0 +1,552 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import * as webpush from 'web-push';
+
+interface FirebaseAppletConfig {
+  projectId: string;
+  firestoreDatabaseId: string;
+  apiKey: string;
+}
+
+interface ReqLike {
+  method?: string;
+  url?: string;
+  headers?: Record<string, string | string[] | undefined>;
+  query?: Record<string, unknown>;
+  body?: unknown;
+}
+
+interface ResLike {
+  setHeader(name: string, value: string): unknown;
+  status(code: number): ResLike;
+  json(body: unknown): unknown;
+  end(): unknown;
+}
+
+interface StoredPushSub {
+  id: string;
+  ownerId: string;
+  stream: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+interface VerifiedFirebaseIdentity {
+  uid: string;
+  email: string;
+  emailVerified: boolean;
+}
+
+const PUSH_SUB_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+const ALLOWED_PUSH_SCOPES = new Set(['all', 'stream', 'user']);
+const ALLOWED_PUSH_STREAMS = new Set([
+  'science-pcm',
+  'science-pcb',
+  'science-pcmb',
+  'commerce',
+  'humanities',
+  'general',
+]);
+const ALLOWED_PUSH_PRIORITIES = new Set(['info', 'important', 'urgent']);
+const ALLOWED_PUSH_HOSTS = [
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'push.services.mozilla.com',
+  'web.push.apple.com',
+  'push.apple.com',
+  'notify.windows.com',
+  'push.samsung.com',
+  'push.opera.com',
+];
+
+function loadFirebaseConfig(): FirebaseAppletConfig | null {
+  try {
+    const configPath = path.join(process.cwd(), 'firebase-applet-config.json');
+    const raw = fs.readFileSync(configPath, 'utf8');
+    const parsed = JSON.parse(raw) as Partial<FirebaseAppletConfig>;
+    if (
+      typeof parsed.projectId === 'string' &&
+      typeof parsed.firestoreDatabaseId === 'string' &&
+      typeof parsed.apiKey === 'string' &&
+      parsed.projectId &&
+      parsed.firestoreDatabaseId &&
+      parsed.apiKey
+    ) {
+      return {
+        projectId: parsed.projectId,
+        firestoreDatabaseId: parsed.firestoreDatabaseId,
+        apiKey: parsed.apiKey,
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function getPushConfig(): {
+  initialized: boolean;
+  publicKey: string;
+} {
+  const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const privateKey = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  const rawSubject = (process.env.VAPID_SUBJECT || '').trim();
+  const subject =
+    rawSubject.startsWith('mailto:') || rawSubject.startsWith('https://')
+      ? rawSubject
+      : rawSubject.includes('@')
+        ? `mailto:${rawSubject}`
+        : 'mailto:admin@recallos.app';
+
+  if (!publicKey || !privateKey) {
+    return { initialized: false, publicKey: '' };
+  }
+  try {
+    webpush.setVapidDetails(subject, publicKey, privateKey);
+    return { initialized: true, publicKey };
+  } catch (err) {
+    console.error(
+      'Web Push initialization failed:',
+      err instanceof Error ? err.message.slice(0, 120) : 'invalid VAPID keys',
+    );
+    return { initialized: false, publicKey: '' };
+  }
+}
+
+function sanitizeShortText(val: unknown, maxLen: number): string {
+  if (typeof val !== 'string') return '';
+  return val.replace(/[\r\n\t]+/g, ' ').trim().slice(0, maxLen);
+}
+
+function isSafePushEndpoint(rawUrl: string): boolean {
+  if (typeof rawUrl !== 'string' || rawUrl.length < 10 || rawUrl.length > 1024) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (
+    host === 'localhost' ||
+    host === '127.0.0.1' ||
+    host === '0.0.0.0' ||
+    host === '169.254.169.254' ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    /^10\./.test(host) ||
+    /^192\.168\./.test(host) ||
+    /^172\.(1[6-9]|2\d|3[0-1])\./.test(host)
+  ) {
+    return false;
+  }
+  return ALLOWED_PUSH_HOSTS.some(
+    (allowed) => host === allowed || host.endsWith(`.${allowed}`),
+  );
+}
+
+function readHeader(req: ReqLike, name: string): string {
+  const headers = req.headers;
+  if (!headers) return '';
+  const target = name.toLowerCase();
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === target) {
+      if (typeof v === 'string') return v;
+      if (Array.isArray(v) && typeof v[0] === 'string') return v[0];
+    }
+  }
+  return '';
+}
+
+function readBodyObject(req: ReqLike): Record<string, unknown> {
+  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
+    return req.body as Record<string, unknown>;
+  }
+  if (typeof req.body === 'string' && req.body.trim()) {
+    try {
+      const parsed = JSON.parse(req.body) as unknown;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return parsed as Record<string, unknown>;
+      }
+    } catch {
+      return {};
+    }
+  }
+  return {};
+}
+
+function readQueryParam(req: ReqLike, key: string): string {
+  const raw = req.query?.[key];
+  if (typeof raw === 'string') return raw.trim();
+  if (Array.isArray(raw) && typeof raw[0] === 'string') return raw[0].trim();
+  return '';
+}
+
+function readFirestoreString(
+  fields: Record<string, Record<string, unknown>> | undefined,
+  key: string,
+): string {
+  const val = fields?.[key]?.stringValue;
+  return typeof val === 'string' ? val : '';
+}
+
+async function verifyFirebaseBearerToken(
+  firebaseConfig: FirebaseAppletConfig,
+  idToken: string,
+): Promise<VerifiedFirebaseIdentity | null> {
+  if (!idToken || idToken.length < 50 || idToken.length > 4096) return null;
+  try {
+    const res = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseConfig.apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      },
+    );
+    if (!res.ok) return null;
+    const json = (await res.json()) as {
+      users?: Array<{
+        localId?: string;
+        email?: string;
+        emailVerified?: boolean;
+      }>;
+    };
+    const user = json.users?.[0];
+    if (!user || typeof user.localId !== 'string' || !user.localId) return null;
+    return {
+      uid: user.localId,
+      email: typeof user.email === 'string' ? user.email.toLowerCase() : '',
+      emailVerified: Boolean(user.emailVerified),
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function listPushSubscriptionsViaRest(
+  firebaseConfig: FirebaseAppletConfig,
+  idToken: string,
+): Promise<{ ok: true; subs: StoredPushSub[] } | { ok: false; status: number; error: string }> {
+  const baseUrl =
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}` +
+    `/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}` +
+    `/documents/pushSubscriptions`;
+
+  const collected: StoredPushSub[] = [];
+  let pageToken = '';
+
+  for (let page = 0; page < 5; page += 1) {
+    const query = pageToken
+      ? `?pageSize=100&pageToken=${encodeURIComponent(pageToken)}`
+      : '?pageSize=100';
+    const upstream = await fetch(`${baseUrl}${query}`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${idToken}`,
+      },
+    });
+    if (upstream.status === 401 || upstream.status === 403) {
+      return {
+        ok: false,
+        status: 403,
+        error: 'Only the verified developer admin can send push broadcasts.',
+      };
+    }
+    if (!upstream.ok) {
+      return { ok: false, status: 502, error: 'Could not load push subscribers right now.' };
+    }
+    const json = (await upstream.json()) as {
+      documents?: Array<{
+        name?: string;
+        fields?: Record<string, Record<string, unknown>>;
+      }>;
+      nextPageToken?: string;
+    };
+    for (const d of Array.isArray(json.documents) ? json.documents : []) {
+      const id = (typeof d.name === 'string' ? d.name : '').split('/').pop() || '';
+      if (!PUSH_SUB_ID_REGEX.test(id)) continue;
+      const ownerId = readFirestoreString(d.fields, 'ownerId');
+      const stream = readFirestoreString(d.fields, 'stream');
+      const endpoint = readFirestoreString(d.fields, 'endpoint');
+      const p256dh = readFirestoreString(d.fields, 'p256dh');
+      const auth = readFirestoreString(d.fields, 'auth');
+      if (!ownerId || !endpoint || !p256dh || !auth) continue;
+      collected.push({ id, ownerId, stream, endpoint, p256dh, auth });
+    }
+    if (!json.nextPageToken) break;
+    pageToken = json.nextPageToken;
+  }
+
+  return { ok: true, subs: collected };
+}
+
+async function listOwnPushSubscriptionsViaRest(
+  firebaseConfig: FirebaseAppletConfig,
+  idToken: string,
+  ownerId: string,
+): Promise<{ ok: true; subs: StoredPushSub[] } | { ok: false; status: number; error: string }> {
+  const runQueryUrl =
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}` +
+    `/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}` +
+    `/documents:runQuery`;
+
+  const upstream = await fetch(runQueryUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'pushSubscriptions' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'ownerId' },
+            op: 'EQUAL',
+            value: { stringValue: ownerId },
+          },
+        },
+        limit: 20,
+      },
+    }),
+  });
+
+  if (upstream.status === 401 || upstream.status === 403) {
+    return {
+      ok: false,
+      status: 403,
+      error: 'Please sign in with an approved account before testing push notifications.',
+    };
+  }
+  if (!upstream.ok) {
+    return { ok: false, status: 502, error: 'Could not read your device subscriptions.' };
+  }
+
+  const rows = (await upstream.json()) as Array<{
+    document?: {
+      name?: string;
+      fields?: Record<string, Record<string, unknown>>;
+    };
+  }>;
+
+  const collected: StoredPushSub[] = [];
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const d = row.document;
+    if (!d) continue;
+    const id = (typeof d.name === 'string' ? d.name : '').split('/').pop() || '';
+    if (!PUSH_SUB_ID_REGEX.test(id)) continue;
+    const subOwnerId = readFirestoreString(d.fields, 'ownerId');
+    if (subOwnerId !== ownerId) continue;
+    const stream = readFirestoreString(d.fields, 'stream');
+    const endpoint = readFirestoreString(d.fields, 'endpoint');
+    const p256dh = readFirestoreString(d.fields, 'p256dh');
+    const auth = readFirestoreString(d.fields, 'auth');
+    if (!endpoint || !p256dh || !auth) continue;
+    collected.push({ id, ownerId: subOwnerId, stream, endpoint, p256dh, auth });
+  }
+  return { ok: true, subs: collected };
+}
+
+async function deletePushSubscriptionViaRest(
+  firebaseConfig: FirebaseAppletConfig,
+  idToken: string,
+  subId: string,
+): Promise<void> {
+  if (!PUSH_SUB_ID_REGEX.test(subId)) return;
+  const docUrl =
+    `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}` +
+    `/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}` +
+    `/documents/pushSubscriptions/${encodeURIComponent(subId)}`;
+  await fetch(docUrl, {
+    method: 'DELETE',
+    headers: { Authorization: `Bearer ${idToken}` },
+  }).catch(() => {
+    // Best-effort cleanup of expired subscription
+  });
+}
+
+async function deliverBatch(
+  firebaseConfig: FirebaseAppletConfig,
+  idToken: string,
+  subs: StoredPushSub[],
+  payloadJson: string,
+  ttlSeconds: number,
+  urgency: 'normal' | 'high',
+) {
+  let sent = 0;
+  let failed = 0;
+  const staleIds: string[] = [];
+
+  const batchSize = 15;
+  for (let i = 0; i < subs.length; i += batchSize) {
+    const slice = subs.slice(i, i + batchSize);
+    const results = await Promise.allSettled(
+      slice.map(async (sub) => {
+        if (!isSafePushEndpoint(sub.endpoint)) {
+          throw Object.assign(new Error('Disallowed push endpoint host'), { statusCode: 400 });
+        }
+        await webpush.sendNotification(
+          {
+            endpoint: sub.endpoint,
+            keys: { p256dh: sub.p256dh, auth: sub.auth },
+          },
+          payloadJson,
+          { TTL: ttlSeconds, urgency },
+        );
+        return sub.id;
+      }),
+    );
+
+    results.forEach((result, idx) => {
+      if (result.status === 'fulfilled') {
+        sent += 1;
+      } else {
+        failed += 1;
+        const statusCode =
+          (result.reason as { statusCode?: number } | null | undefined)?.statusCode ?? 0;
+        if (statusCode === 404 || statusCode === 410) {
+          staleIds.push(slice[idx].id);
+        }
+      }
+    });
+  }
+
+  await Promise.allSettled(
+    staleIds.map((subId) => deletePushSubscriptionViaRest(firebaseConfig, idToken, subId)),
+  );
+
+  return { sent, failed, removed: staleIds.length, totalMatched: subs.length };
+}
+
+export default async function handler(req: ReqLike, res: ResLike) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Cache-Control', 'no-store');
+
+  const action = readQueryParam(req, 'action');
+  const method = (req.method || 'GET').toUpperCase();
+  const pushConfig = getPushConfig();
+
+  // Route: GET /api/push/public-key
+  if (action === 'public-key') {
+    if (method !== 'GET') {
+      return res.status(405).json({ error: 'Method not allowed.' });
+    }
+    if (!pushConfig.initialized || !pushConfig.publicKey) {
+      return res.status(200).json({ enabled: false, publicKey: null });
+    }
+    return res.status(200).json({ enabled: true, publicKey: pushConfig.publicKey });
+  }
+
+  if (action !== 'send' && action !== 'test') {
+    return res.status(404).json({ error: 'Unknown push endpoint.' });
+  }
+
+  if (method !== 'POST') {
+    return res.status(405).json({ error: 'Method not allowed.' });
+  }
+
+  if (!pushConfig.initialized) {
+    return res.status(503).json({
+      code: 'PUSH_NOT_CONFIGURED',
+      error:
+        'Web Push is not configured on Vercel yet. Add VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY and redeploy.',
+    });
+  }
+
+  const firebaseConfig = loadFirebaseConfig();
+  if (!firebaseConfig) {
+    return res.status(503).json({ error: 'Firebase configuration is unavailable.' });
+  }
+
+  const authHeader = readHeader(req, 'authorization');
+  const match = /^Bearer\s+(.+)$/i.exec(authHeader.trim());
+  const idToken = match?.[1]?.trim() || '';
+  if (!idToken) {
+    return res.status(401).json({ error: 'Authentication required.' });
+  }
+
+  const identity = await verifyFirebaseBearerToken(firebaseConfig, idToken);
+  if (!identity || !identity.emailVerified) {
+    return res.status(401).json({ error: 'Invalid or unverified sign-in session.' });
+  }
+
+  // Route: POST /api/push/test (caller's own device(s) only)
+  if (action === 'test') {
+    const subsRes = await listOwnPushSubscriptionsViaRest(firebaseConfig, idToken, identity.uid);
+    if (!subsRes.ok) {
+      return res.status(subsRes.status).json({ error: subsRes.error });
+    }
+    if (subsRes.subs.length === 0) {
+      return res.status(200).json({ sent: 0, failed: 0, removed: 0, totalMatched: 0 });
+    }
+    const payload = JSON.stringify({
+      title: 'Recall OS test notification',
+      body: 'Lock-screen push notifications are working on this device.',
+      priority: 'important',
+      url: '/',
+      tag: `recall-os-test-${Date.now()}`,
+    });
+    const summary = await deliverBatch(firebaseConfig, idToken, subsRes.subs, payload, 300, 'high');
+    return res.status(200).json(summary);
+  }
+
+  // Route: POST /api/push/send (verified developer admin via Firestore isAdmin() rule)
+  const body = readBodyObject(req);
+  const safeScope =
+    typeof body.scope === 'string' && ALLOWED_PUSH_SCOPES.has(body.scope) ? body.scope : 'all';
+  const safeStream = typeof body.targetStream === 'string' ? body.targetStream.trim() : '';
+  const safeTargetUid = typeof body.targetUid === 'string' ? body.targetUid.trim() : '';
+  const safePriority =
+    typeof body.priority === 'string' && ALLOWED_PUSH_PRIORITIES.has(body.priority)
+      ? body.priority
+      : 'info';
+  const safeTitle = sanitizeShortText(body.title, 120);
+  const safeBody = sanitizeShortText(body.body, 400);
+
+  if (!safeTitle || !safeBody) {
+    return res.status(400).json({ error: 'Both notification title and message are required.' });
+  }
+  if (safeScope === 'stream' && !ALLOWED_PUSH_STREAMS.has(safeStream)) {
+    return res.status(400).json({ error: 'Select a valid target academic stream.' });
+  }
+  if (safeScope === 'user' && !PUSH_SUB_ID_REGEX.test(safeTargetUid)) {
+    return res.status(400).json({ error: 'Select a valid target student.' });
+  }
+
+  const subsRes = await listPushSubscriptionsViaRest(firebaseConfig, idToken);
+  if (!subsRes.ok) {
+    return res.status(subsRes.status).json({ error: subsRes.error });
+  }
+
+  const matched = subsRes.subs.filter((sub) => {
+    if (sub.ownerId === identity.uid && safeScope !== 'user') return false;
+    if (safeScope === 'stream') return sub.stream === safeStream;
+    if (safeScope === 'user') return sub.ownerId === safeTargetUid;
+    return true;
+  });
+
+  const payload = JSON.stringify({
+    title: safeTitle,
+    body: safeBody,
+    priority: safePriority,
+    url: '/',
+    tag: `recall-os-${safeScope}-${Date.now()}`,
+  });
+  const summary = await deliverBatch(
+    firebaseConfig,
+    idToken,
+    matched,
+    payload,
+    86400,
+    safePriority === 'urgent' ? 'high' : 'normal',
+  );
+  return res.status(200).json(summary);
+}
