@@ -982,11 +982,9 @@ export default async function handler(req: ReqLike, res: ResLike) {
       .toBuffer();
     res.setHeader('Content-Type', 'image/png');
     return res.status(200).send(png);
-  } catch (err) {
-    const message = err instanceof Error ? err.message : 'PNG renderer unavailable';
+  } catch {
     return res.status(500).json({
       error: 'Could not render widget graph PNG right now.',
-      detail: message.slice(0, 160),
     });
   }
 }

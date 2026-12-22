@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { execSync } from 'node:child_process';
 import fs from 'node:fs';
 import tailwindcss from '@tailwindcss/vite';
@@ -6,8 +7,98 @@ import path from 'path';
 import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
+function computeSourceHash(rootDir: string): string {
+  const hash = crypto.createHash('sha256');
+  const walk = (dir: string) => {
+    let entries: fs.Dirent[];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name));
+    for (const entry of entries) {
+      if (
+        entry.name === 'node_modules' ||
+        entry.name === 'dist' ||
+        entry.name === '.git' ||
+        entry.name === 'build-meta.json'
+      ) {
+        continue;
+      }
+      const fullPath = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(fullPath);
+      } else if (entry.isFile()) {
+        try {
+          hash.update(path.relative(rootDir, fullPath));
+          hash.update(fs.readFileSync(fullPath));
+        } catch {
+          // Ignore unreadable transient files
+        }
+      }
+    }
+  };
+
+  walk(path.join(rootDir, 'src'));
+  for (const single of ['index.html', 'package.json', 'server.ts']) {
+    const p = path.join(rootDir, single);
+    try {
+      if (fs.existsSync(p)) {
+        hash.update(single);
+        hash.update(fs.readFileSync(p));
+      }
+    } catch {
+      // Ignore unreadable files
+    }
+  }
+  return hash.digest('hex');
+}
+
+function readOrBumpLocalBuildNumber(
+  rootDir: string,
+  sourceHash: string,
+): number {
+  const metaPath = path.join(rootDir, 'build-meta.json');
+  let storedNumber = 0;
+  let storedHash = '';
+
+  try {
+    if (fs.existsSync(metaPath)) {
+      const parsed = JSON.parse(fs.readFileSync(metaPath, 'utf8')) as {
+        buildNumber?: number;
+        lastHash?: string;
+      };
+      if (typeof parsed.buildNumber === 'number' && Number.isFinite(parsed.buildNumber) && parsed.buildNumber >= 0) {
+        storedNumber = Math.floor(parsed.buildNumber);
+      }
+      if (typeof parsed.lastHash === 'string') {
+        storedHash = parsed.lastHash;
+      }
+    }
+  } catch {
+    storedNumber = 0;
+    storedHash = '';
+  }
+
+  let nextNumber = storedNumber > 0 ? storedNumber : 1;
+  if (sourceHash !== storedHash) {
+    nextNumber = storedNumber + 1;
+    try {
+      fs.writeFileSync(
+        metaPath,
+        `${JSON.stringify({ buildNumber: nextNumber, lastHash: sourceHash }, null, 2)}\n`,
+        'utf8',
+      );
+    } catch {
+      // Ignore write failures on read-only containers
+    }
+  }
+  return nextNumber;
+}
+
 function resolveBuildMeta(mode: string) {
-  let baseVersion = '1.0.0';
+  let baseVersion = '2.4.0';
   try {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as {
       version?: string;
@@ -53,35 +144,36 @@ function resolveBuildMeta(mode: string) {
     envSha.length >= 7 ? envSha.slice(0, 7).toLowerCase() : gitSha;
 
   const now = new Date();
-  const yyyy = now.getUTCFullYear();
-  const mm = String(now.getUTCMonth() + 1).padStart(2, '0');
-  const dd = String(now.getUTCDate()).padStart(2, '0');
-  const hh = String(now.getUTCHours()).padStart(2, '0');
-  const min = String(now.getUTCMinutes()).padStart(2, '0');
+  const sourceHash = computeSourceHash(__dirname);
 
   const envBuildRaw = Number.parseInt(
     process.env.BUILD_NUMBER || process.env.GITHUB_RUN_NUMBER || '',
     10,
   );
+  const localBuildNumber =
+    gitCount === null && !(Number.isFinite(envBuildRaw) && envBuildRaw > 0)
+      ? readOrBumpLocalBuildNumber(__dirname, sourceHash)
+      : null;
+
   const buildNumber =
     gitCount !== null && gitCount > 0
       ? gitCount
       : Number.isFinite(envBuildRaw) && envBuildRaw > 0
         ? envBuildRaw
-        : null;
+        : localBuildNumber;
 
-  const [maj = '1', minor = '0'] = baseVersion.split('.');
+  const [maj = '2', minor = '4'] = baseVersion.split('.');
   const version =
     buildNumber !== null
       ? `${maj}.${minor}.${buildNumber}`
-      : `${maj}.${minor}.${yyyy.toString().slice(-2)}${mm}${dd}`;
+      : `${maj}.${minor}.0`;
 
   const vercelDeployId = (process.env.VERCEL_DEPLOYMENT_ID || '').trim();
   const buildCode = commitSha
     ? commitSha
     : vercelDeployId
       ? vercelDeployId.replace(/^dpl_/, '').slice(0, 7).toLowerCase()
-      : `${mm}${dd}-${hh}${min}`;
+      : sourceHash.slice(0, 7).toLowerCase();
 
   const vercelEnv = (process.env.VERCEL_ENV || '').toLowerCase();
   const environment: 'production' | 'preview' | 'development' =
@@ -149,7 +241,7 @@ export default defineConfig(({ mode }) => {
           ],
         },
         workbox: {
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallbackDenylist: [/^\/__\/auth/, /^\/api\//],
           runtimeCaching: [

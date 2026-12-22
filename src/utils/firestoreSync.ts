@@ -2636,3 +2636,68 @@ export async function rotateWidgetFeedInCloud(
   return nextFeed;
 }
 
+// ============================================================================
+// App Config: Developer-Managed Hidden/Deleted Previous What's New Releases
+// ============================================================================
+const CHANGELOG_VERSION_REGEX = /^[a-zA-Z0-9._-]{1,24}$/;
+
+function sanitizeHiddenVersions(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!CHANGELOG_VERSION_REGEX.test(trimmed)) continue;
+    if (seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    out.push(trimmed);
+    if (out.length >= 50) break;
+  }
+  return out;
+}
+
+export function subscribeToHiddenChangelogVersions(
+  onUpdate: (versions: string[]) => void,
+  onError?: (err: unknown) => void,
+): () => void {
+  const path = 'appConfig/changelog';
+  const ref = doc(db, 'appConfig', 'changelog');
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (!snap.exists()) {
+        onUpdate([]);
+        return;
+      }
+      const d = snap.data() as Record<string, unknown>;
+      onUpdate(sanitizeHiddenVersions(d.hiddenVersions));
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (handled) {
+        onError?.(handled);
+      }
+    },
+  );
+}
+
+export async function saveHiddenChangelogVersionsByDeveloper(
+  adminUser: User,
+  versions: string[],
+): Promise<string[]> {
+  const path = 'appConfig/changelog';
+  const safeVersions = sanitizeHiddenVersions(versions);
+  const updatedBy = clampStr(adminUser.email || adminUser.uid, 254);
+  try {
+    await setDoc(doc(db, 'appConfig', 'changelog'), {
+      hiddenVersions: safeVersions,
+      updatedBy,
+      updatedAt: serverTimestamp(),
+    });
+    return safeVersions;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}

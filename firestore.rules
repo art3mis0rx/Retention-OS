@@ -451,6 +451,29 @@ service cloud.firestore {
       && data.updatedAt is timestamp;
     }
 
+    function isValidChangelogConfig(data) {
+      return data.keys().hasAll([
+        'hiddenVersions',
+        'updatedBy',
+        'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'hiddenVersions',
+        'updatedBy',
+        'updatedAt'
+      ])
+      && data.hiddenVersions is list
+      && data.hiddenVersions.size() <= 50
+      && (data.hiddenVersions.size() == 0 || (
+        data.hiddenVersions[0] is string
+        && data.hiddenVersions[0].size() >= 1
+        && data.hiddenVersions[0].size() <= 24
+        && data.hiddenVersions[0].matches('^[a-zA-Z0-9._\\-]+$')
+      ))
+      && data.updatedBy is string && data.updatedBy.size() <= 254
+      && data.updatedAt is timestamp;
+    }
+
     function isValidUserProfile(data, userId) {
       return data.keys().hasAll([
         'uid',
@@ -698,6 +721,27 @@ service cloud.firestore {
       allow get: if isSignedIn() && isValidId(adminId) && isOwner(adminId);
       allow list: if false;
       allow create, update, delete: if false;
+    }
+
+    // =========================================================================
+    // Collection Rules: /appConfig/{configId} (Developer-Managed App Config)
+    // =========================================================================
+    match /appConfig/{configId} {
+      allow get: if isSignedIn()
+        && isValidId(configId)
+        && configId == 'changelog'
+        && isApprovedUser(request.auth.uid);
+      allow list: if false;
+
+      allow create, update: if isAdmin()
+        && isValidId(configId)
+        && configId == 'changelog'
+        && isValidChangelogConfig(incoming())
+        && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin()
+        && isValidId(configId)
+        && configId == 'changelog';
     }
 
     // =========================================================================

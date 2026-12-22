@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
-import { MotionConfig, motion } from 'motion/react';
+import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import {
   BookOpen,
   Code2,
@@ -8,6 +8,7 @@ import {
   Flame,
   Home,
   Info,
+  Layers,
   Library,
   LogOut,
   Menu,
@@ -69,6 +70,7 @@ import {
 import { HomeView } from './components/HomeView';
 import { ReviewSessionView } from './components/ReviewSessionView';
 import { VaultView, type VaultTab } from './components/VaultView';
+import { ChapterRevisionView } from './components/ChapterRevisionView';
 import { MistakesView } from './components/MistakesView';
 import { BacklogView } from './components/BacklogView';
 import { DrillView } from './components/DrillView';
@@ -119,6 +121,8 @@ import {
   formatStorageQuota,
   isDeveloperAccount,
   loadOrInitializeUserCloudState,
+  saveHiddenChangelogVersionsByDeveloper,
+  subscribeToHiddenChangelogVersions,
   subscribeToMyAccessControl,
   subscribeToStudentDeveloperAnnouncements,
   syncProfilePrefsInCloud,
@@ -134,6 +138,7 @@ import {
 const NAV_ITEMS: { id: ViewId; label: string; icon: React.ComponentType<{ className?: string }> }[] = [
   { id: 'home', label: 'Home', icon: Home },
   { id: 'vault', label: 'Vault', icon: Library },
+  { id: 'chapters', label: 'Chapters', icon: Layers },
   { id: 'mist', label: 'Trap Diary', icon: TriangleAlert },
   { id: 'backlog', label: 'Backlog', icon: TrendingDown },
   { id: 'drill', label: 'Drill', icon: Zap },
@@ -144,7 +149,7 @@ const NAV_ITEMS: { id: ViewId; label: string; icon: React.ComponentType<{ classN
 ];
 
 type ActiveModal =
-  | { type: 'capture' }
+  | { type: 'capture'; prefillSub?: Subject; prefillCh?: string }
   | { type: 'replay'; concept: Concept }
   | { type: 'trap'; prefill?: TrapPrefill }
   | { type: 'forgot'; concept: Concept }
@@ -173,6 +178,7 @@ export default function App() {
   const [cloudHydratedUid, setCloudHydratedUid] = useState<string | null>(null);
   const [devAnnouncements, setDevAnnouncements] = useState<DeveloperAnnouncementRecord[]>([]);
   const [seenAnnouncementIds, setSeenAnnouncementIds] = useState<Set<string>>(() => new Set());
+  const [hiddenChangelogVersions, setHiddenChangelogVersions] = useState<string[]>([]);
 
   const isDevAdmin = isDeveloperAccount(googleUser);
   const hasAppAccess = Boolean(
@@ -400,6 +406,39 @@ export default function App() {
     );
     return unsubscribe;
   }, [hasAppAccess, isDevAdmin, googleUser?.uid, accessRecord?.stream, state.prefs.stream]);
+
+  // Live subscription to developer-managed hidden previous What's New releases
+  useEffect(() => {
+    if (!hasAppAccess || !googleUser?.uid) {
+      setHiddenChangelogVersions([]);
+      return;
+    }
+    const unsubscribe = subscribeToHiddenChangelogVersions(
+      (versions) => {
+        setHiddenChangelogVersions(versions);
+      },
+      () => {
+        // Non-blocking: ignore transient listener error before rules propagate
+      },
+    );
+    return unsubscribe;
+  }, [hasAppAccess, googleUser?.uid]);
+
+  const handleUpdateHiddenChangelogVersions = useCallback(
+    async (nextVersions: string[]) => {
+      if (!isDevAdmin || !googleUser) return;
+      const previous = hiddenChangelogVersions;
+      setHiddenChangelogVersions(nextVersions);
+      try {
+        const saved = await saveHiddenChangelogVersionsByDeveloper(googleUser, nextVersions);
+        setHiddenChangelogVersions(saved);
+      } catch (err) {
+        setHiddenChangelogVersions(previous);
+        handleCloudError(err);
+      }
+    },
+    [isDevAdmin, googleUser, hiddenChangelogVersions, handleCloudError],
+  );
 
   const persistSeenAnnouncementIds = useCallback(
     (nextSet: Set<string>) => {
@@ -1597,7 +1636,7 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-    <div className="min-h-dvh flex flex-col md:flex-row relative overflow-x-hidden text-slate-900 dark:text-slate-100">
+    <div className="min-h-dvh flex flex-col md:flex-row relative overflow-x-clip text-slate-900 dark:text-slate-100">
       {/* Calm breathing ambient warmth & subtle tactile surface grain */}
       {isSolidTheme && hasAppAccess && googleUser && (
         <div aria-hidden="true" className="fixed inset-0 -z-10 pointer-events-none overflow-hidden select-none">
@@ -1713,31 +1752,46 @@ export default function App() {
                   ? `${item.label} (${unseenAnnouncements.length})`
                   : item.label;
             return (
-              <button
+              <motion.button
                 key={item.id}
                 type="button"
                 onClick={() => navigate(item.id)}
-                className={`w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                whileHover={{ x: 3 }}
+                whileTap={{ scale: 0.98 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                className={`relative isolate w-full min-h-[44px] flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-semibold transition-colors whitespace-nowrap cursor-pointer ${
                   isActive
                     ? isSolidTheme
-                      ? 'm3-nav-pill font-bold border border-transparent'
-                      : 'bg-white/80 text-slate-950 shadow-sm border border-white/85 dark:bg-white/16 dark:text-white dark:border-white/20'
+                      ? 'text-[var(--th-on-primary-soft,var(--m3-on-secondary-container))] font-bold'
+                      : 'text-slate-950 dark:text-white font-bold'
                     : isSolidTheme
-                      ? 'm3-nav-idle text-slate-700 hover:text-slate-950 hover:bg-black/5 border border-transparent dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/8'
-                      : 'text-slate-700 hover:text-slate-950 hover:bg-white/45 border border-transparent dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10'
+                      ? 'm3-nav-idle text-slate-700 hover:text-slate-950 hover:bg-black/5 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/8'
+                      : 'text-slate-700 hover:text-slate-950 hover:bg-white/45 dark:text-slate-200 dark:hover:text-white dark:hover:bg-white/10'
                 }`}
               >
+                {isActive && (
+                  <motion.span
+                    layoutId="activeDesktopNavGlide"
+                    aria-hidden="true"
+                    transition={{ type: 'spring', stiffness: 420, damping: 34, mass: 0.85 }}
+                    className={`absolute inset-0 z-0 ${
+                      isSolidTheme
+                        ? 'm3-nav-pill'
+                        : 'rounded-xl bg-white/80 shadow-sm border border-white/85 dark:bg-white/16 dark:border-white/20'
+                    }`}
+                  />
+                )}
                 <Icon
-                  className={`w-4 h-4 shrink-0 ${
+                  className={`relative z-10 w-4 h-4 shrink-0 transition-transform duration-200 ${
                     isActive
                       ? isSolidTheme
-                        ? 'text-current'
-                        : 'text-indigo-600 dark:text-indigo-300'
+                        ? 'text-current scale-105'
+                        : 'text-indigo-600 dark:text-indigo-300 scale-105'
                       : 'text-slate-500 dark:text-slate-400'
                   }`}
                 />
-                <span>{itemLabel}</span>
-              </button>
+                <span className="relative z-10">{itemLabel}</span>
+              </motion.button>
             );
           })}
         </nav>
@@ -1890,14 +1944,25 @@ export default function App() {
       </header>
 
       {/* Mobile Navigation Drawer */}
+      <AnimatePresence>
       {drawerOpen && (
-        <div
+        <motion.div
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
           className="fixed inset-0 z-50 md:hidden bg-slate-950/45 backdrop-blur-xs p-2"
           onClick={(e) => {
             if (e.target === e.currentTarget) setDrawerOpen(false);
           }}
         >
-          <aside className="w-72 h-full liquid-glass-strong p-5 flex flex-col">
+          <motion.aside
+            initial={{ x: '-100%', opacity: 0.7 }}
+            animate={{ x: 0, opacity: 1 }}
+            exit={{ x: '-100%', opacity: 0.6 }}
+            transition={{ type: 'spring', stiffness: 360, damping: 34, mass: 0.9 }}
+            className="w-72 h-full liquid-glass-strong p-5 flex flex-col"
+          >
             <div className="flex items-center justify-between mb-6">
               <div>
                 <span className="text-lg font-extrabold text-slate-900 dark:text-white">
@@ -2037,18 +2102,21 @@ export default function App() {
               </button>
               <PWAInstallButton variant="drawer" />
             </div>
-          </aside>
-        </div>
+          </motion.aside>
+        </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Main Workspace Column */}
       <div className="flex-1 min-w-0 flex flex-col relative z-10">
         <main className="flex-1 w-full max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-6 sm:py-8">
+          <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={reviewSession ? 'review-session' : view}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.34, ease: [0.16, 1, 0.3, 1] }}
+            initial={{ opacity: 0, y: 12, scale: 0.996 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: -8, scale: 0.998 }}
+            transition={{ duration: 0.24, ease: [0.16, 1, 0.3, 1] }}
           >
           {reviewSession ? (
             <ReviewSessionView
@@ -2105,6 +2173,24 @@ export default function App() {
               onUpdateConceptDiagram={handleUpdateConceptDiagram}
               onExportConceptCalendar={(id) => handleExportCalendar([id])}
               onOpenCapture={() => setActiveModal({ type: 'capture' })}
+              onToast={showToast}
+            />
+          ) : view === 'chapters' ? (
+            <ChapterRevisionView
+              concepts={state.c}
+              mistakes={state.m}
+              stream={state.prefs.stream}
+              isDark={isDark}
+              canEditDiagrams={canUseDiagrams}
+              onUpdateConceptDiagram={handleUpdateConceptDiagram}
+              onRestartConcept={handleRestartConcept}
+              onCycleSeverity={handleCycleSeverity}
+              onOpenCaptureForChapter={(sub, ch) =>
+                setActiveModal({ type: 'capture', prefillSub: sub, prefillCh: ch })
+              }
+              onOpenTrapForChapter={(prefill) =>
+                setActiveModal({ type: 'trap', prefill })
+              }
               onToast={showToast}
             />
           ) : view === 'mist' ? (
@@ -2166,9 +2252,13 @@ export default function App() {
             <AboutView
               stream={state.prefs.stream}
               examTarget={state.prefs.examTarget}
+              isDevAdmin={isDevAdmin}
+              hiddenChangelogVersions={hiddenChangelogVersions}
+              onUpdateHiddenChangelogVersions={handleUpdateHiddenChangelogVersions}
               onOpenPlaybook={() => navigate('play')}
               onOpenSettings={() => navigate('settings')}
               onOpenDeveloper={() => navigate('developer')}
+              onToast={showToast}
             />
           ) : view === 'settings' ? (
             <SettingsView
@@ -2215,6 +2305,7 @@ export default function App() {
             />
           )}
           </motion.div>
+          </AnimatePresence>
         </main>
 
         {/* Quiet Luminous Footer */}
@@ -2266,8 +2357,8 @@ export default function App() {
           stream={state.prefs.stream}
           isDark={isDark}
           canUseDiagrams={canUseDiagrams}
-          defaultSubject={state.st.lastSub || state.prefs.defaultSubject}
-          defaultChapter={state.st.lastCh || ''}
+          defaultSubject={activeModal.prefillSub || state.st.lastSub || state.prefs.defaultSubject}
+          defaultChapter={activeModal.prefillCh !== undefined ? activeModal.prefillCh : state.st.lastCh || ''}
           onOpenFormulaGuide={() => {
             setActiveModal(null);
             navigate('formulas');
@@ -2385,15 +2476,22 @@ export default function App() {
       )}
 
       {/* Toast Notification */}
+      <AnimatePresence>
       {toastMsg && (
-        <div
+        <motion.div
+          key={toastMsg}
           role="status"
           aria-live="polite"
+          initial={{ opacity: 0, y: -18, scale: 0.94 }}
+          animate={{ opacity: 1, y: 0, scale: 1 }}
+          exit={{ opacity: 0, y: -14, scale: 0.96 }}
+          transition={{ type: 'spring', stiffness: 460, damping: 32 }}
           className="fixed top-4 left-1/2 -translate-x-1/2 z-[60] max-w-[calc(100vw-2rem)] liquid-glass-strong rounded-full! px-5 py-2.5 text-center text-xs sm:text-sm font-bold text-slate-900 dark:text-white"
         >
           {toastMsg}
-        </div>
+        </motion.div>
       )}
+      </AnimatePresence>
     </div>
     </MotionConfig>
   );

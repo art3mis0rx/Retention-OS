@@ -13,6 +13,7 @@
     font-family: var(--font-sans);
     background-color: #e6eeff;
     color: #0f172a;
+    scroll-behavior: smooth;
   }
 
   html.dark {
@@ -2230,31 +2231,147 @@ html[data-ui="liquid-glass"] .sanctuary-ambient-bg-alt {
 
 /* Tactile card calm hover lift (subtle, grounded, compositor-only) */
 .sanctuary-card {
-  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
-    border-color 200ms ease,
-    box-shadow 240ms cubic-bezier(0.16, 1, 0.3, 1),
-    background-color 200ms ease;
+  transition: transform 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms ease,
+    box-shadow 280ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 220ms ease;
 }
 
 @media (hover: hover) {
   .sanctuary-card:hover {
-    transform: translate3d(0, -1.5px, 0);
+    transform: translate3d(0, -2.5px, 0);
   }
 }
 
 .sanctuary-card:active {
-  transform: translate3d(0, 0, 0) scale(0.996);
+  transform: translate3d(0, 0, 0) scale(0.994);
+}
+
+/* Smooth hover & glide micro-interactions */
+.glide-tile {
+  position: relative;
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 220ms ease,
+    background-color 220ms ease,
+    box-shadow 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (hover: hover) {
+  .glide-tile:hover {
+    transform: translate3d(0, -3px, 0);
+  }
+}
+
+.glide-tile:active {
+  transform: translate3d(0, -1px, 0) scale(0.99);
+}
+
+.glide-row {
+  transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 220ms ease,
+    color 200ms ease;
+}
+
+@media (hover: hover) {
+  .glide-row:hover {
+    transform: translate3d(5px, 0, 0);
+  }
+}
+
+.glide-icon {
+  transition: transform 260ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (hover: hover) {
+  .glide-tile:hover .glide-icon,
+  .group:hover .glide-icon {
+    transform: translate3d(0, -1px, 0) scale(1.1);
+  }
+}
+
+/* Top accent hairline sweep on hover */
+.glide-sheen {
+  position: relative;
+  overflow: hidden;
+}
+
+.glide-sheen::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 1.5px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--m3-primary, #6366f1) 65%, transparent) 50%,
+    transparent 100%
+  );
+  transform: translate3d(-100%, 0, 0);
+  transition: transform 520ms cubic-bezier(0.16, 1, 0.3, 1);
+  pointer-events: none;
+}
+
+html[data-ui="liquid-glass"] .glide-sheen::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(99, 102, 241, 0.72) 50%,
+    transparent 100%
+  );
+}
+
+html[data-ui="paper-editorial"] .glide-sheen::after,
+html[data-ui="nordic-slate"] .glide-sheen::after,
+html[data-ui="obsidian-focus"] .glide-sheen::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--th-primary, #1d5b8f) 70%, transparent) 50%,
+    transparent 100%
+  );
+}
+
+@media (hover: hover) {
+  .glide-sheen:hover::after {
+    transform: translate3d(100%, 0, 0);
+  }
+}
+
+/* Scroll reading progress bar gradient */
+.about-progress-fill {
+  background: linear-gradient(90deg, var(--m3-primary, #4f46e5) 0%, color-mix(in srgb, var(--m3-primary, #7c3aed) 75%, #c026d3) 100%);
+}
+
+html[data-ui="liquid-glass"] .about-progress-fill {
+  background: linear-gradient(90deg, #4f46e5 0%, #7c3aed 55%, #c026d3 100%);
+}
+
+html[data-ui="paper-editorial"] .about-progress-fill,
+html[data-ui="nordic-slate"] .about-progress-fill,
+html[data-ui="obsidian-focus"] .about-progress-fill {
+  background: var(--th-primary, #1d5b8f);
 }
 
 /* Subtle breathing aura on warm sanctuary accent buttons */
 .sanctuary-press {
-  transition: transform 180ms cubic-bezier(0.16, 1, 0.3, 1), filter 160ms ease, opacity 160ms ease;
+  transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), filter 180ms ease, opacity 180ms ease, box-shadow 220ms ease;
+}
+@media (hover: hover) {
+  .sanctuary-press:hover:not(:disabled) {
+    transform: translate3d(0, -1px, 0);
+  }
 }
 .sanctuary-press:active:not(:disabled) {
-  transform: scale(0.975);
+  transform: scale(0.97);
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
   .sanctuary-orb-a,
   .sanctuary-orb-b,
   .sanctuary-reveal {
@@ -2264,14 +2381,28 @@ html[data-ui="liquid-glass"] .sanctuary-ambient-bg-alt {
   }
 
   .sanctuary-card,
-  .sanctuary-press {
+  .sanctuary-press,
+  .glide-tile,
+  .glide-row,
+  .glide-icon,
+  .glide-sheen::after {
     transition-duration: 0.01ms !important;
   }
 
   .sanctuary-card:hover,
   .sanctuary-card:active,
-  .sanctuary-press:active {
+  .sanctuary-press:hover,
+  .sanctuary-press:active,
+  .glide-tile:hover,
+  .glide-tile:active,
+  .glide-row:hover,
+  .glide-tile:hover .glide-icon,
+  .group:hover .glide-icon {
     transform: none !important;
+  }
+
+  .glide-sheen::after {
+    display: none !important;
   }
 }
 

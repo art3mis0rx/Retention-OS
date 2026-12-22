@@ -1002,12 +1002,44 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "ChangelogConfig": {
+      "title": "ChangelogConfig",
+      "description": "Developer-managed app configuration storing previous What's New release versions deleted/hidden from the About page.",
+      "type": "object",
+      "properties": {
+        "hiddenVersions": {
+          "type": "array",
+          "description": "Bounded list (max 50) of previous release version identifiers removed by the developer.",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 24,
+            "pattern": "^[a-zA-Z0-9._\\-]+$"
+          }
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Verified developer email or UID that last updated the changelog configuration.",
+          "maxLength": 254
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the changelog configuration was last updated."
+        }
+      },
+      "required": ["hiddenVersions", "updatedBy", "updatedAt"]
     }
   },
   "firestore": {
     "/admins/{adminId}": {
       "schema": { "$ref": "#/entities/Admin" },
       "description": "Console-managed developer/admin allowlist (client writes strictly denied)."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/ChangelogConfig" },
+      "description": "Developer-managed public-to-approved-users app configuration (currently fixed doc 'changelog' for deleted/hidden previous What's New releases)."
     },
     "/accessControl/{userId}": {
       "schema": { "$ref": "#/entities/AccessControl" },

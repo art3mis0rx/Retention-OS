@@ -68,6 +68,7 @@ export type Severity = 'HIGH' | 'MED' | 'FIXED';
 export type ViewId =
   | 'home'
   | 'vault'
+  | 'chapters'
   | 'mist'
   | 'backlog'
   | 'drill'

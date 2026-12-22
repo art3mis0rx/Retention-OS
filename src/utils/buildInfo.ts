@@ -16,8 +16,8 @@ function readRawMeta() {
     return __APP_BUILD_META__;
   }
   return {
-    version: '1.0.0',
-    baseVersion: '1.0.0',
+    version: '2.4.0',
+    baseVersion: '2.4.0',
     buildNumber: null,
     buildCode: 'local',
     commitSha: null,
