@@ -18,6 +18,30 @@ export interface ChangelogRelease {
  */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: '2.5',
+    title: 'Lock-Screen Push Notifications & Read Receipts',
+    summary:
+      'True background Web Push notifications with Vercel serverless delivery, clear topic headers, live lock-screen preview, on-phone diagnostics, and cloud-synced "Seen by" receipts.',
+    items: [
+      {
+        tag: 'New',
+        text: 'Added opt-in background device push notifications (Web Push with VAPID keys) plus Vercel serverless endpoints for public-key, send, and self-test delivery.',
+      },
+      {
+        tag: 'New',
+        text: 'Added an optional Topic picker (presets, custom topic, or auto-labeled from Personal/stream/Announcement) and a live student lock-screen preview inside Developer Broadcasts.',
+      },
+      {
+        tag: 'New',
+        text: 'Added cloud-synced "Seen by" read receipts on every developer announcement and personal message.',
+      },
+      {
+        tag: 'Improved',
+        text: 'Push alerts now preserve multi-line message text, include an Open Recall OS action button, fallback safely on mobile browsers, and provide on-phone diagnostics with Repair key and Local phone test buttons.',
+      },
+    ],
+  },
+  {
     version: '2.4',
     title: 'Chapter-wise Revision & Automatic Versioning',
     summary:
@@ -38,14 +62,6 @@ export const CHANGELOG: ChangelogRelease[] = [
       {
         tag: 'New',
         text: "Added this What's New release history section inside About, with developer-only controls to delete or restore previous releases globally.",
-      },
-      {
-        tag: 'New',
-        text: 'Added opt-in device push notifications (Web Push with VAPID keys) with a 1-tap test push button, plus cloud-synced "Seen by" read receipts for developer announcements and personal messages.',
-      },
-      {
-        tag: 'Improved',
-        text: 'Push notifications now display clear topic and priority headers, readable multi-line messages, an Open Recall OS action button, and a live lock-screen preview inside Developer Broadcasts.',
       },
       {
         tag: 'Improved',

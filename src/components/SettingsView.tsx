@@ -74,6 +74,7 @@ import {
   sendLocalTestNotification,
   sendTestPushToMyDevices,
 } from '../utils/pushNotifications';
+import { BUILD_INFO } from '../utils/buildInfo';
 
 interface SettingsViewProps {
   state: AppState;
@@ -1481,6 +1482,12 @@ export function SettingsView({
             </p>
             <div className="pt-1">
               <PWAInstallButton variant="drawer" />
+            </div>
+            <div className="pt-3 border-t border-slate-900/10 dark:border-white/10 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
+              <span>App version</span>
+              <span className="font-mono font-semibold text-slate-700 dark:text-slate-200 tabular-nums">
+                v{BUILD_INFO.version} · {BUILD_INFO.commitSha || BUILD_INFO.buildCode} · {BUILD_INFO.shortDate}
+              </span>
             </div>
           </section>
         </div>

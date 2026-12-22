@@ -1058,10 +1058,10 @@ service cloud.firestore {
     // =========================================================================
     match /pushSubscriptions/{subId} {
       allow get: if isSignedIn() && isValidId(subId) && (
-        existing().ownerId == request.auth.uid || isAdmin()
+        isAdmin() || existing().ownerId == request.auth.uid
       );
       allow list: if isSignedIn() && (
-        existing().ownerId == request.auth.uid || isAdmin()
+        isAdmin() || existing().ownerId == request.auth.uid
       );
 
       allow create: if isVerifiedUser()
@@ -1089,7 +1089,7 @@ service cloud.firestore {
         ]);
 
       allow delete: if isVerifiedUser() && isValidId(subId) && (
-        existing().ownerId == request.auth.uid || isAdmin()
+        isAdmin() || existing().ownerId == request.auth.uid
       );
     }
 

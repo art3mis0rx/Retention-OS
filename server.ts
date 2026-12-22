@@ -274,63 +274,89 @@ function readFirestoreString(
   return typeof val === 'string' ? val : '';
 }
 
+async function readFirestoreErrorDetail(upstream: globalThis.Response): Promise<string> {
+  try {
+    const errJson = (await upstream.json()) as {
+      error?: { status?: string; message?: string };
+    };
+    const code = typeof errJson?.error?.status === 'string' ? errJson.error.status : '';
+    const msg =
+      typeof errJson?.error?.message === 'string'
+        ? errJson.error.message.replace(/[\r\n]+/g, ' ').slice(0, 140)
+        : '';
+    return [code, msg].filter(Boolean).join(': ');
+  } catch {
+    return '';
+  }
+}
+
 async function listPushSubscriptionsViaRest(
   idToken: string,
+  callerEmail: string,
 ): Promise<{ ok: true; subs: StoredPushSub[] } | { ok: false; status: number; error: string }> {
   if (!firebaseConfig) {
     return { ok: false, status: 503, error: 'Firebase configuration is unavailable.' };
   }
-  const baseUrl =
+  const runQueryUrl =
     `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(firebaseConfig.projectId)}` +
     `/databases/${encodeURIComponent(firebaseConfig.firestoreDatabaseId)}` +
-    `/documents/pushSubscriptions`;
+    `/documents:runQuery`;
+
+  const upstream = await fetch(runQueryUrl, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'pushSubscriptions' }],
+        limit: 500,
+      },
+    }),
+  });
+
+  if (upstream.status === 401 || upstream.status === 403) {
+    const detail = await readFirestoreErrorDetail(upstream);
+    console.error('Admin pushSubscriptions query denied:', {
+      status: upstream.status,
+      detail: detail.slice(0, 140),
+    });
+    const isAdminEmail = callerEmail.toLowerCase() === 'abhisheknvs1744@gmail.com';
+    return {
+      ok: false,
+      status: upstream.status === 401 ? 401 : 403,
+      error: isAdminEmail
+        ? `Firestore denied reading pushSubscribers (HTTP ${upstream.status}${detail ? ` — ${detail}` : ''}).`
+        : 'Only the verified developer admin can send push broadcasts.',
+    };
+  }
+  if (!upstream.ok) {
+    return { ok: false, status: 502, error: 'Could not load push subscribers right now.' };
+  }
+
+  const rows = (await upstream.json()) as Array<{
+    document?: {
+      name?: string;
+      fields?: Record<string, Record<string, unknown>>;
+    };
+  }>;
 
   const collected: StoredPushSub[] = [];
-  let pageToken = '';
-
-  for (let page = 0; page < 5; page += 1) {
-    const query = pageToken
-      ? `?pageSize=100&pageToken=${encodeURIComponent(pageToken)}`
-      : '?pageSize=100';
-    const upstream = await fetch(`${baseUrl}${query}`, {
-      method: 'GET',
-      headers: {
-        Accept: 'application/json',
-        Authorization: `Bearer ${idToken}`,
-      },
-    });
-    if (upstream.status === 401 || upstream.status === 403) {
-      return {
-        ok: false,
-        status: 403,
-        error: 'Only the verified developer admin can send push broadcasts.',
-      };
-    }
-    if (!upstream.ok) {
-      return { ok: false, status: 502, error: 'Could not load push subscribers right now.' };
-    }
-    const json = (await upstream.json()) as {
-      documents?: Array<{
-        name?: string;
-        fields?: Record<string, Record<string, unknown>>;
-      }>;
-      nextPageToken?: string;
-    };
-    const docs = Array.isArray(json.documents) ? json.documents : [];
-    for (const d of docs) {
-      const fullName = typeof d.name === 'string' ? d.name : '';
-      const id = fullName.split('/').pop() || '';
-      if (!PUSH_SUB_ID_REGEX.test(id)) continue;
-      const ownerId = readFirestoreString(d.fields, 'ownerId');
-      const stream = readFirestoreString(d.fields, 'stream');
-      const endpoint = readFirestoreString(d.fields, 'endpoint');
-      const p256dh = readFirestoreString(d.fields, 'p256dh');
-      const auth = readFirestoreString(d.fields, 'auth');
-      if (!ownerId || !endpoint || !p256dh || !auth) continue;
-      collected.push({ id, ownerId, stream, endpoint, p256dh, auth });
-    }
-    if (!json.nextPageToken) break;
-    pageToken = json.nextPageToken;
+  for (const row of Array.isArray(rows) ? rows : []) {
+    const d = row.document;
+    if (!d) continue;
+    const fullName = typeof d.name === 'string' ? d.name : '';
+    const id = fullName.split('/').pop() || '';
+    if (!PUSH_SUB_ID_REGEX.test(id)) continue;
+    const ownerId = readFirestoreString(d.fields, 'ownerId');
+    const stream = readFirestoreString(d.fields, 'stream');
+    const endpoint = readFirestoreString(d.fields, 'endpoint');
+    const p256dh = readFirestoreString(d.fields, 'p256dh');
+    const auth = readFirestoreString(d.fields, 'auth');
+    if (!ownerId || !endpoint || !p256dh || !auth) continue;
+    collected.push({ id, ownerId, stream, endpoint, p256dh, auth });
   }
 
   return { ok: true, subs: collected };
@@ -571,7 +597,7 @@ async function startServer() {
     }
 
     // Read subscriptions with the caller's own Bearer ID token so Firestore's isAdmin() rule enforces access
-    const subsRes = await listPushSubscriptionsViaRest(idToken);
+    const subsRes = await listPushSubscriptionsViaRest(idToken, identity.email);
     if (!subsRes.ok) {
       return res.status(subsRes.status).json({ error: subsRes.error });
     }
