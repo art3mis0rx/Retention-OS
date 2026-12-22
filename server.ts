@@ -125,9 +125,20 @@ function loadFirebaseConfig(): FirebaseAppletConfig | null {
 
 const firebaseConfig = loadFirebaseConfig();
 
-const VAPID_PUBLIC_KEY = (process.env.VAPID_PUBLIC_KEY || '').trim();
-const VAPID_PRIVATE_KEY = (process.env.VAPID_PRIVATE_KEY || '').trim();
-const RAW_VAPID_SUBJECT = (process.env.VAPID_SUBJECT || '').trim();
+function cleanEnvValue(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
+const VAPID_PUBLIC_KEY = cleanEnvValue(process.env.VAPID_PUBLIC_KEY);
+const VAPID_PRIVATE_KEY = cleanEnvValue(process.env.VAPID_PRIVATE_KEY);
+const RAW_VAPID_SUBJECT = cleanEnvValue(process.env.VAPID_SUBJECT);
 const VAPID_SUBJECT =
   RAW_VAPID_SUBJECT.startsWith('mailto:') || RAW_VAPID_SUBJECT.startsWith('https://')
     ? RAW_VAPID_SUBJECT
@@ -587,6 +598,8 @@ async function startServer() {
 
     let sent = 0;
     let failed = 0;
+    let lastErrorStatus: number | undefined;
+    let lastError: string | undefined;
     const staleIds: string[] = [];
 
     const batchSize = 15;
@@ -620,8 +633,17 @@ async function startServer() {
           sent += 1;
         } else {
           failed += 1;
-          const statusCode =
-            (result.reason as { statusCode?: number } | null | undefined)?.statusCode ?? 0;
+          const errObj = result.reason as { statusCode?: number; message?: string } | null | undefined;
+          const statusCode = typeof errObj?.statusCode === 'number' ? errObj.statusCode : 0;
+          lastErrorStatus = statusCode;
+          lastError =
+            statusCode === 404 || statusCode === 410
+              ? `HTTP ${statusCode}: Subscription expired and was removed.`
+              : statusCode === 403 || statusCode === 401
+                ? `HTTP ${statusCode}: VAPID key mismatch or rejected by push service.`
+                : statusCode === 400
+                  ? 'HTTP 400: Push service rejected request (check VAPID keys/subject).'
+                  : 'Push delivery failed before reaching the browser push service.';
           if (statusCode === 404 || statusCode === 410) {
             staleIds.push(slice[idx].id);
           }
@@ -638,6 +660,8 @@ async function startServer() {
       failed,
       removed: staleIds.length,
       totalMatched: matched.length,
+      ...(lastErrorStatus !== undefined ? { lastErrorStatus } : {}),
+      ...(lastError ? { lastError } : {}),
     });
   });
 
@@ -687,6 +711,8 @@ async function startServer() {
 
     let sent = 0;
     let failed = 0;
+    let lastErrorStatus: number | undefined;
+    let lastError: string | undefined;
     const staleIds: string[] = [];
 
     const results = await Promise.allSettled(
@@ -711,8 +737,17 @@ async function startServer() {
         sent += 1;
       } else {
         failed += 1;
-        const statusCode =
-          (result.reason as { statusCode?: number } | null | undefined)?.statusCode ?? 0;
+        const errObj = result.reason as { statusCode?: number } | null | undefined;
+        const statusCode = typeof errObj?.statusCode === 'number' ? errObj.statusCode : 0;
+        lastErrorStatus = statusCode;
+        lastError =
+          statusCode === 404 || statusCode === 410
+            ? `HTTP ${statusCode}: Subscription expired and was removed. Re-enable notifications.`
+            : statusCode === 403 || statusCode === 401
+              ? `HTTP ${statusCode}: VAPID key mismatch or rejected by push service.`
+              : statusCode === 400
+                ? 'HTTP 400: Push service rejected request (check VAPID keys/subject).'
+                : 'Push delivery failed before reaching the browser push service.';
         if (statusCode === 404 || statusCode === 410) {
           staleIds.push(subsRes.subs[idx].id);
         }
@@ -728,6 +763,8 @@ async function startServer() {
       failed,
       removed: staleIds.length,
       totalMatched: subsRes.subs.length,
+      ...(lastErrorStatus !== undefined ? { lastErrorStatus } : {}),
+      ...(lastError ? { lastError } : {}),
     });
   });
 

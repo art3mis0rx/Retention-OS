@@ -68,8 +68,10 @@ import {
   enablePushNotificationsForDevice,
   fetchPushServerStatus,
   getActivePushSubscription,
+  getPushDeviceDiagnostics,
   isIosNonStandalone,
   isWebPushSupported,
+  sendLocalTestNotification,
   sendTestPushToMyDevices,
 } from '../utils/pushNotifications';
 
@@ -149,7 +151,12 @@ export function SettingsView({
   const iosNeedsInstall = isIosNonStandalone();
   const [pushServerEnabled, setPushServerEnabled] = useState<boolean | null>(null);
   const [pushActive, setPushActive] = useState(false);
+  const [pushKeyMismatch, setPushKeyMismatch] = useState(false);
   const [pushBusy, setPushBusy] = useState(false);
+  const [pushResult, setPushResult] = useState<{
+    tone: 'ok' | 'warn' | 'err';
+    text: string;
+  } | null>(null);
   const [pushPermission, setPushPermission] = useState<NotificationPermission | 'unsupported'>(
     () => (typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'),
   );
@@ -161,10 +168,13 @@ export function SettingsView({
       return;
     }
     void Promise.all([fetchPushServerStatus(), getActivePushSubscription()]).then(
-      ([status, sub]) => {
+      async ([status, sub]) => {
         if (cancelled) return;
         setPushServerEnabled(status.enabled);
         setPushActive(Boolean(sub));
+        const diag = await getPushDeviceDiagnostics(status.publicKey);
+        if (cancelled) return;
+        setPushKeyMismatch(diag.keyMismatch);
         if (typeof Notification !== 'undefined') {
           setPushPermission(Notification.permission);
         }
@@ -185,20 +195,63 @@ export function SettingsView({
       if (pushActive) {
         await disablePushNotificationsForDevice();
         setPushActive(false);
+        setPushKeyMismatch(false);
+        setPushResult(null);
         onToast('Push notifications turned off on this device');
       } else {
-        await enablePushNotificationsForDevice(googleUser, state.prefs.stream);
+        const res = await enablePushNotificationsForDevice(googleUser, state.prefs.stream);
         setPushActive(true);
+        setPushKeyMismatch(false);
         setPushPermission('granted');
-        onToast('Push notifications enabled on this device');
+        const msg = res.refreshedKey
+          ? 'Enabled with refreshed server key. Tap Send test to verify.'
+          : 'Push notifications enabled on this device. Tap Send test to verify.';
+        setPushResult({ tone: 'ok', text: msg });
+        onToast(msg);
       }
     } catch (err) {
       if (typeof Notification !== 'undefined') {
         setPushPermission(Notification.permission);
       }
-      onToast(
-        err instanceof Error ? err.message : 'Could not update notification settings',
-      );
+      const msg = err instanceof Error ? err.message : 'Could not update notification settings';
+      setPushResult({ tone: 'err', text: msg });
+      onToast(msg);
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleRepairPushKey = async () => {
+    if (!googleUser) return;
+    setPushBusy(true);
+    try {
+      await enablePushNotificationsForDevice(googleUser, state.prefs.stream, true);
+      setPushActive(true);
+      setPushKeyMismatch(false);
+      setPushPermission('granted');
+      const msg = 'Subscription reset with current Vercel VAPID key. Tap Send test now.';
+      setPushResult({ tone: 'ok', text: msg });
+      onToast(msg);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Could not repair push subscription';
+      setPushResult({ tone: 'err', text: msg });
+      onToast(msg);
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleLocalTestPush = async () => {
+    setPushBusy(true);
+    try {
+      await sendLocalTestNotification();
+      const msg = 'Local alert fired directly from this phone. Pull down shade to check Chrome notifications.';
+      setPushResult({ tone: 'ok', text: msg });
+      onToast('Local test fired — check notification shade');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Local notification failed on this browser';
+      setPushResult({ tone: 'err', text: msg });
+      onToast(msg);
     } finally {
       setPushBusy(false);
     }
@@ -209,15 +262,23 @@ export function SettingsView({
     setPushBusy(true);
     try {
       const res = await sendTestPushToMyDevices(googleUser);
-      if (res.sent > 0) {
-        onToast(
-          `Test push sent to ${res.sent} device${res.sent === 1 ? '' : 's'} — look for "Test Alert — Recall OS Push Works"`,
-        );
-      } else {
+      if (res.sent > 0 && res.failed === 0) {
+        const msg = `Server sent test push (${res.sent}/${res.totalMatched}). Pull down shade or lock phone to check.`;
+        setPushResult({ tone: 'ok', text: msg });
+        onToast(`Test push sent to ${res.sent} device${res.sent === 1 ? '' : 's'} — check shade`);
+      } else if (res.totalMatched === 0) {
+        const msg = 'No active push subscription found for this account yet. Tap Turn off then Enable again.';
+        setPushResult({ tone: 'warn', text: msg });
         onToast('No active push subscription found for this account yet');
+      } else {
+        const msg = res.lastError || `Push failed (${res.sent} sent, ${res.failed} failed). Tap Repair key below.`;
+        setPushResult({ tone: 'err', text: msg });
+        onToast(msg);
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not send test push');
+      const msg = err instanceof Error ? err.message : 'Could not send test push';
+      setPushResult({ tone: 'err', text: msg });
+      onToast(msg);
     } finally {
       setPushBusy(false);
     }
@@ -916,16 +977,39 @@ export function SettingsView({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  {pushActive && pushServerEnabled === true && googleUser && (
+                  {pushSupported && (
                     <button
                       type="button"
-                      disabled={pushBusy}
-                      onClick={() => void handleSendTestPush()}
-                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 ui-btn-tonal px-3.5 py-2 text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      disabled={pushBusy || pushPermission === 'denied'}
+                      onClick={() => void handleLocalTestPush()}
+                      className="min-h-[40px] inline-flex items-center justify-center gap-1.5 ui-btn-secondary px-3 py-2 text-xs font-semibold whitespace-nowrap cursor-pointer disabled:opacity-50"
                     >
                       <BellRing className="w-3.5 h-3.5" />
-                      Send test
+                      Local test
                     </button>
+                  )}
+                  {pushActive && pushServerEnabled === true && googleUser && (
+                    <>
+                      <button
+                        type="button"
+                        disabled={pushBusy}
+                        onClick={() => void handleRepairPushKey()}
+                        className={`min-h-[40px] inline-flex items-center justify-center gap-1.5 px-3 py-2 text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-50 ${
+                          pushKeyMismatch ? 'ui-btn-primary' : 'ui-btn-secondary'
+                        }`}
+                      >
+                        Repair key
+                      </button>
+                      <button
+                        type="button"
+                        disabled={pushBusy}
+                        onClick={() => void handleSendTestPush()}
+                        className="min-h-[40px] inline-flex items-center justify-center gap-1.5 ui-btn-tonal px-3.5 py-2 text-xs font-bold whitespace-nowrap cursor-pointer disabled:opacity-50"
+                      >
+                        <BellRing className="w-3.5 h-3.5" />
+                        Send test
+                      </button>
+                    </>
                   )}
                   <button
                     type="button"
@@ -951,7 +1035,7 @@ export function SettingsView({
                 </div>
               </div>
 
-              <div className="rounded-xl liquid-glass-inset px-3.5 py-2.5 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+              <div className="rounded-xl liquid-glass-inset px-3.5 py-2.5 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed space-y-1.5">
                 {!pushSupported ? (
                   iosNeedsInstall ? (
                     <span>
@@ -962,6 +1046,10 @@ export function SettingsView({
                       This browser does not support background Web Push. Use Chrome or Edge on desktop/Android, or install the app to your home screen.
                     </span>
                   )
+                ) : pushKeyMismatch ? (
+                  <span className="font-semibold text-rose-700 dark:text-rose-300">
+                    This device is subscribed with an older push key. Tap <strong>Repair key</strong> above so Vercel push notifications reach this phone.
+                  </span>
                 ) : pushActive ? (
                   <span className="font-semibold text-emerald-700 dark:text-emerald-300">
                     Active on this device. Real alerts show the topic and full message—separate from Chrome/JioSphere&apos;s &ldquo;Tap to copy the URL for this app&rdquo; bar.
@@ -982,6 +1070,21 @@ export function SettingsView({
                   </span>
                 )}
               </div>
+
+              {pushResult && (
+                <div
+                  role="status"
+                  className={`rounded-xl px-3.5 py-2.5 text-[11px] font-medium leading-relaxed ${
+                    pushResult.tone === 'ok'
+                      ? 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 border border-emerald-500/25'
+                      : pushResult.tone === 'warn'
+                        ? 'bg-amber-500/12 text-amber-800 dark:text-amber-200 border border-amber-500/25'
+                        : 'bg-rose-500/12 text-rose-800 dark:text-rose-200 border border-rose-500/25'
+                  }`}
+                >
+                  {pushResult.text}
+                </div>
+              )}
             </div>
           </section>
         </div>

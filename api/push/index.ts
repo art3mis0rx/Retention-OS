@@ -86,13 +86,24 @@ function loadFirebaseConfig(): FirebaseAppletConfig | null {
   return null;
 }
 
+function cleanEnvValue(raw: string | undefined): string {
+  const trimmed = (raw || '').trim();
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    return trimmed.slice(1, -1).trim();
+  }
+  return trimmed;
+}
+
 function getPushConfig(): {
   initialized: boolean;
   publicKey: string;
 } {
-  const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
-  const privateKey = (process.env.VAPID_PRIVATE_KEY || '').trim();
-  const rawSubject = (process.env.VAPID_SUBJECT || '').trim();
+  const publicKey = cleanEnvValue(process.env.VAPID_PUBLIC_KEY);
+  const privateKey = cleanEnvValue(process.env.VAPID_PRIVATE_KEY);
+  const rawSubject = cleanEnvValue(process.env.VAPID_SUBJECT);
   const subject =
     rawSubject.startsWith('mailto:') || rawSubject.startsWith('https://')
       ? rawSubject
@@ -414,6 +425,52 @@ async function deletePushSubscriptionViaRest(
   });
 }
 
+function describePushFailure(reason: unknown): { statusCode: number; summary: string } {
+  const errObj = reason as { statusCode?: number; body?: string; message?: string } | null | undefined;
+  const statusCode = typeof errObj?.statusCode === 'number' ? errObj.statusCode : 0;
+  const rawBody = typeof errObj?.body === 'string' ? errObj.body.toLowerCase() : '';
+  const rawMsg = typeof errObj?.message === 'string' ? errObj.message.toLowerCase() : '';
+  const combined = `${rawBody} ${rawMsg}`;
+
+  if (statusCode === 404 || statusCode === 410) {
+    return { statusCode, summary: `HTTP ${statusCode}: Subscription expired and was removed. Tap Enable again.` };
+  }
+  if (statusCode === 403) {
+    if (combined.includes('vapid') || combined.includes('mismatch') || combined.includes('sender')) {
+      return {
+        statusCode,
+        summary: 'HTTP 403: VAPID key mismatch. Re-enable notifications on this device to refresh its key.',
+      };
+    }
+    return {
+      statusCode,
+      summary: 'HTTP 403: Push service rejected this key. Check VAPID keys on Vercel and re-enable on this device.',
+    };
+  }
+  if (statusCode === 401) {
+    return {
+      statusCode,
+      summary: 'HTTP 401: Push service rejected VAPID authorization. Verify VAPID_PUBLIC_KEY & VAPID_PRIVATE_KEY match.',
+    };
+  }
+  if (statusCode === 400) {
+    if (combined.includes('endpoint')) {
+      return { statusCode, summary: 'HTTP 400: Push endpoint rejected. Reset and re-enable notifications on this device.' };
+    }
+    if (combined.includes('subject') || combined.includes('jwt')) {
+      return { statusCode, summary: 'HTTP 400: Invalid VAPID_SUBJECT. Set it to mailto:you@example.com in Vercel.' };
+    }
+    return { statusCode, summary: 'HTTP 400: Push service rejected the request. Check VAPID_SUBJECT and keys.' };
+  }
+  if (rawMsg.includes('disallowed push endpoint host')) {
+    return { statusCode: 400, summary: 'Unsupported browser push service host.' };
+  }
+  if (statusCode > 0) {
+    return { statusCode, summary: `HTTP ${statusCode}: Push service delivery error.` };
+  }
+  return { statusCode: 0, summary: 'Push delivery failed before reaching the browser push service.' };
+}
+
 async function deliverBatch(
   firebaseConfig: FirebaseAppletConfig,
   idToken: string,
@@ -424,6 +481,8 @@ async function deliverBatch(
 ) {
   let sent = 0;
   let failed = 0;
+  let lastErrorStatus: number | undefined;
+  let lastError: string | undefined;
   const staleIds: string[] = [];
 
   const batchSize = 15;
@@ -451,9 +510,17 @@ async function deliverBatch(
         sent += 1;
       } else {
         failed += 1;
-        const statusCode =
-          (result.reason as { statusCode?: number } | null | undefined)?.statusCode ?? 0;
-        if (statusCode === 404 || statusCode === 410) {
+        const info = describePushFailure(result.reason);
+        lastErrorStatus = info.statusCode;
+        lastError = info.summary;
+        let host = 'unknown';
+        try {
+          host = new URL(slice[idx].endpoint).hostname;
+        } catch {
+          host = 'invalid';
+        }
+        console.error('Web Push delivery failed:', { host, statusCode: info.statusCode });
+        if (info.statusCode === 404 || info.statusCode === 410) {
           staleIds.push(slice[idx].id);
         }
       }
@@ -464,7 +531,14 @@ async function deliverBatch(
     staleIds.map((subId) => deletePushSubscriptionViaRest(firebaseConfig, idToken, subId)),
   );
 
-  return { sent, failed, removed: staleIds.length, totalMatched: subs.length };
+  return {
+    sent,
+    failed,
+    removed: staleIds.length,
+    totalMatched: subs.length,
+    ...(lastErrorStatus !== undefined ? { lastErrorStatus } : {}),
+    ...(lastError ? { lastError } : {}),
+  };
 }
 
 export default async function handler(req: ReqLike, res: ResLike) {

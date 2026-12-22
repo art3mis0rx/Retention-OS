@@ -49,6 +49,32 @@ function buildDisplayBody(payload) {
   return 'Open Recall OS to read the full update.';
 }
 
+async function showSafeNotification(title, body, targetUrl, tag, isUrgent, timestamp, topic) {
+  const richOptions = {
+    body,
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    tag,
+    timestamp,
+    renotify: true,
+    requireInteraction: isUrgent,
+    vibrate: isUrgent ? [200, 100, 200] : [100, 50, 100],
+    actions: [{ action: 'open', title: 'Open Recall OS' }],
+    data: { url: targetUrl, topic },
+  };
+  try {
+    await self.registration.showNotification(title, richOptions);
+  } catch {
+    // Fallback for mobile browsers that reject actions/vibrate/timestamp options
+    await self.registration.showNotification(title, {
+      body,
+      icon: '/pwa-192x192.png',
+      tag,
+      data: { url: targetUrl },
+    });
+  }
+}
+
 self.addEventListener('push', (event) => {
   let payload = {};
   if (event.data) {
@@ -75,21 +101,11 @@ self.addEventListener('push', (event) => {
     typeof payload.timestamp === 'number' && Number.isFinite(payload.timestamp)
       ? payload.timestamp
       : Date.now();
+  const topic = typeof payload.topic === 'string' ? payload.topic : '';
 
-  const options = {
-    body,
-    icon: '/pwa-192x192.png',
-    badge: '/pwa-192x192.png',
-    tag,
-    timestamp,
-    renotify: true,
-    requireInteraction: isUrgent,
-    vibrate: isUrgent ? [200, 100, 200] : [100, 50, 100],
-    actions: [{ action: 'open', title: 'Open Recall OS' }],
-    data: { url: targetUrl, topic: typeof payload.topic === 'string' ? payload.topic : '' },
-  };
-
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    showSafeNotification(title, body, targetUrl, tag, isUrgent, timestamp, topic),
+  );
 });
 
 self.addEventListener('notificationclick', (event) => {

@@ -19,6 +19,17 @@ export interface PushBroadcastResult {
   failed: number;
   removed: number;
   totalMatched: number;
+  lastErrorStatus?: number;
+  lastError?: string;
+}
+
+export interface PushDeviceDiagnostics {
+  supported: boolean;
+  permission: NotificationPermission | 'unsupported';
+  swState: 'active' | 'installing' | 'missing' | 'unsupported';
+  subscribed: boolean;
+  endpointHost: string | null;
+  keyMismatch: boolean;
 }
 
 export function isWebPushSupported(): boolean {
@@ -65,6 +76,22 @@ function arrayBufferToBase64Url(buffer: ArrayBuffer): string {
   return window.btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
 
+function normalizeBase64UrlKey(key: string): string {
+  return key.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '').trim();
+}
+
+function doesSubscriptionMatchServerKey(sub: PushSubscription, serverPublicKey: string): boolean {
+  const existingBuf = sub.options?.applicationServerKey;
+  if (!existingBuf) return true;
+  try {
+    const existingBase64 = normalizeBase64UrlKey(arrayBufferToBase64Url(existingBuf));
+    const serverBase64 = normalizeBase64UrlKey(serverPublicKey);
+    return existingBase64 === serverBase64;
+  } catch {
+    return true;
+  }
+}
+
 async function computePushSubId(endpoint: string): Promise<string> {
   const encoded = new TextEncoder().encode(endpoint);
   const digest = await crypto.subtle.digest('SHA-256', encoded);
@@ -105,10 +132,79 @@ export async function getActivePushSubscription(): Promise<PushSubscription | nu
   }
 }
 
+export async function getPushDeviceDiagnostics(
+  serverPublicKey?: string | null,
+): Promise<PushDeviceDiagnostics> {
+  if (!isWebPushSupported()) {
+    return {
+      supported: false,
+      permission: 'unsupported',
+      swState: 'unsupported',
+      subscribed: false,
+      endpointHost: null,
+      keyMismatch: false,
+    };
+  }
+  const permission = Notification.permission;
+  const reg = await navigator.serviceWorker.getRegistration().catch(() => undefined);
+  const swState: PushDeviceDiagnostics['swState'] = !reg
+    ? 'missing'
+    : reg.active
+      ? 'active'
+      : 'installing';
+  const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+  let endpointHost: string | null = null;
+  if (sub?.endpoint) {
+    try {
+      endpointHost = new URL(sub.endpoint).hostname;
+    } catch {
+      endpointHost = 'unknown';
+    }
+  }
+  const keyMismatch =
+    Boolean(sub && serverPublicKey) &&
+    !doesSubscriptionMatchServerKey(sub as PushSubscription, serverPublicKey as string);
+  return {
+    supported: true,
+    permission,
+    swState,
+    subscribed: Boolean(sub),
+    endpointHost,
+    keyMismatch,
+  };
+}
+
+export async function sendLocalTestNotification(): Promise<void> {
+  if (!isWebPushSupported()) {
+    throw new Error('This browser does not support notifications.');
+  }
+  const permission =
+    Notification.permission === 'granted'
+      ? 'granted'
+      : await Notification.requestPermission();
+  if (permission !== 'granted') {
+    throw new Error(
+      permission === 'denied'
+        ? 'Notifications are blocked for this site in Chrome settings.'
+        : 'Notification permission was dismissed.',
+    );
+  }
+  const reg = await navigator.serviceWorker.ready;
+  await reg.update().catch(() => {});
+  const options: NotificationOptions = {
+    body: 'Local phone test works! If Server Test Push still fails, the issue is on Vercel/VAPID keys.',
+    icon: '/pwa-192x192.png',
+    badge: '/pwa-192x192.png',
+    tag: `recall-os-local-test-${Date.now()}`,
+  };
+  await reg.showNotification('Local Test — Recall OS Alerts Work', options);
+}
+
 export async function enablePushNotificationsForDevice(
   user: User,
   stream: StreamId,
-): Promise<void> {
+  forceReset = false,
+): Promise<{ refreshedKey: boolean }> {
   if (!isWebPushSupported()) {
     throw new Error('This browser does not support push notifications.');
   }
@@ -131,7 +227,18 @@ export async function enablePushNotificationsForDevice(
   }
 
   const reg = await navigator.serviceWorker.ready;
+  await reg.update().catch(() => {});
+
   let sub = await reg.pushManager.getSubscription();
+  let refreshedKey = false;
+  if (sub && (forceReset || !doesSubscriptionMatchServerKey(sub, serverStatus.publicKey))) {
+    const oldSubId = await computePushSubId(sub.endpoint);
+    await sub.unsubscribe().catch(() => {});
+    await deletePushSubscriptionInCloud(oldSubId).catch(() => {});
+    sub = null;
+    refreshedKey = true;
+  }
+
   if (!sub) {
     sub = await reg.pushManager.subscribe({
       userVisibleOnly: true,
@@ -152,6 +259,7 @@ export async function enablePushNotificationsForDevice(
     p256dh: arrayBufferToBase64Url(p256dhBuf),
     auth: arrayBufferToBase64Url(authBuf),
   });
+  return { refreshedKey };
 }
 
 export async function disablePushNotificationsForDevice(): Promise<void> {
@@ -254,6 +362,8 @@ export async function sendPushBroadcastByAdmin(
     failed: Number(data.failed || 0),
     removed: Number(data.removed || 0),
     totalMatched: Number(data.totalMatched || 0),
+    ...(typeof data.lastErrorStatus === 'number' ? { lastErrorStatus: data.lastErrorStatus } : {}),
+    ...(typeof data.lastError === 'string' && data.lastError ? { lastError: data.lastError } : {}),
   };
 }
 
@@ -277,6 +387,8 @@ export async function sendTestPushToMyDevices(user: User): Promise<PushBroadcast
     failed: Number(data.failed || 0),
     removed: Number(data.removed || 0),
     totalMatched: Number(data.totalMatched || 0),
+    ...(typeof data.lastErrorStatus === 'number' ? { lastErrorStatus: data.lastErrorStatus } : {}),
+    ...(typeof data.lastError === 'string' && data.lastError ? { lastError: data.lastError } : {}),
   };
 }
 

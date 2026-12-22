@@ -82,8 +82,11 @@ import {
   PUSH_TOPIC_PRESETS,
   fetchPushServerStatus,
   formatPushNotificationTitle,
+  getPushDeviceDiagnostics,
+  sendLocalTestNotification,
   sendPushBroadcastByAdmin,
   sendTestPushToMyDevices,
+  type PushDeviceDiagnostics,
 } from '../utils/pushNotifications';
 
 interface DeveloperViewProps {
@@ -677,8 +680,14 @@ function DeveloperAdminHub({
   const [sendingBroadcast, setSendingBroadcast] = useState(false);
   const [busyAnnouncementId, setBusyAnnouncementId] = useState<string | null>(null);
   const [pushServerEnabled, setPushServerEnabled] = useState<boolean | null>(null);
+  const [pushDiagnostics, setPushDiagnostics] = useState<PushDeviceDiagnostics | null>(null);
+  const [lastPushResult, setLastPushResult] = useState<{
+    tone: 'ok' | 'warn' | 'err';
+    text: string;
+  } | null>(null);
   const [sendAsPush, setSendAsPush] = useState(true);
   const [sendingTestPush, setSendingTestPush] = useState(false);
+  const [sendingLocalTest, setSendingLocalTest] = useState(false);
   const [readsByAnnouncement, setReadsByAnnouncement] = useState<
     Record<string, AnnouncementReadRecord[]>
   >({});
@@ -760,8 +769,10 @@ function DeveloperAdminHub({
       void loadStorage(false);
     }
     if (activeTab === 'broadcasts' && pushServerEnabled === null) {
-      void fetchPushServerStatus().then((status) => {
+      void fetchPushServerStatus().then(async (status) => {
         setPushServerEnabled(status.enabled);
+        const diag = await getPushDeviceDiagnostics(status.publicKey);
+        setPushDiagnostics(diag);
       });
     }
   }, [activeTab, storageSummary, loadingStorage, loadStorage, pushServerEnabled]);
@@ -1138,17 +1149,35 @@ function DeveloperAdminHub({
           });
           if (pushRes.totalMatched === 0) {
             pushSuffix = ' · No opted-in push devices yet';
-          } else {
+            setLastPushResult({
+              tone: 'warn',
+              text: '0 opted-in student devices matched this audience. Ask students to tap Enable in Settings.',
+            });
+          } else if (pushRes.sent > 0 && pushRes.failed === 0) {
             pushSuffix = ` · Push sent to ${pushRes.sent}/${pushRes.totalMatched} device${pushRes.totalMatched === 1 ? '' : 's'}`;
+            setLastPushResult({
+              tone: 'ok',
+              text: `Server delivered ${pushRes.sent}/${pushRes.totalMatched} push notification${pushRes.totalMatched === 1 ? '' : 's'}.`,
+            });
+          } else {
+            const detail = pushRes.lastError ? ` (${pushRes.lastError})` : '';
+            pushSuffix = ` · Push ${pushRes.sent}/${pushRes.totalMatched} sent${pushRes.failed > 0 ? `, ${pushRes.failed} failed` : ''}`;
+            setLastPushResult({
+              tone: pushRes.sent > 0 ? 'warn' : 'err',
+              text: `Push: ${pushRes.sent} sent, ${pushRes.failed} failed${pushRes.removed > 0 ? `, ${pushRes.removed} expired removed` : ''}${detail}`,
+            });
           }
         } catch (pushErr) {
-          pushSuffix =
-            pushErr instanceof Error
-              ? ` · Push failed: ${pushErr.message}`
-              : ' · Push delivery failed';
+          const msg = pushErr instanceof Error ? pushErr.message : 'Push delivery failed';
+          pushSuffix = ` · Push failed: ${msg}`;
+          setLastPushResult({ tone: 'err', text: `Push failed: ${msg}` });
         }
       } else if (pushServerEnabled === true && !sendAsPush) {
         pushSuffix = ' · Lock-screen push was off (in-app only)';
+        setLastPushResult({
+          tone: 'warn',
+          text: 'Sent in-app only because the lock-screen push toggle was off.',
+        });
       }
 
       setBroadcastTopicPreset('');
@@ -1223,20 +1252,53 @@ function DeveloperAdminHub({
   const handleSendTestPush = async () => {
     setSendingTestPush(true);
     try {
+      const status = await fetchPushServerStatus();
+      setPushServerEnabled(status.enabled);
+      const diag = await getPushDeviceDiagnostics(status.publicKey);
+      setPushDiagnostics(diag);
+
       const res = await sendTestPushToMyDevices(googleUser);
       if (res.totalMatched === 0) {
+        const msg = '0 devices registered for your account. Open Settings → Enable on this device first.';
+        setLastPushResult({ tone: 'warn', text: msg });
         onToast('Enable Device push notifications in Settings first');
+      } else if (res.sent > 0 && res.failed === 0) {
+        const msg = `Server sent test push (${res.sent}/${res.totalMatched}). Pull down notification shade or lock screen to check.`;
+        setLastPushResult({ tone: 'ok', text: msg });
+        onToast(`Test push sent to ${res.sent} device${res.sent === 1 ? '' : 's'} — check shade`);
       } else if (res.sent > 0) {
-        onToast(
-          `Test push sent to ${res.sent} device${res.sent === 1 ? '' : 's'} — look for "Test Alert — Recall OS Push Works"`,
-        );
+        const msg = `Sent ${res.sent}/${res.totalMatched}, failed ${res.failed}${res.lastError ? ` — ${res.lastError}` : ''}`;
+        setLastPushResult({ tone: 'warn', text: msg });
+        onToast(msg);
       } else {
-        onToast('Test push failed — re-enable notifications in Settings');
+        const msg = res.lastError || 'Test push failed — re-enable notifications in Settings.';
+        setLastPushResult({ tone: 'err', text: msg });
+        onToast(msg);
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not send test push');
+      const msg = err instanceof Error ? err.message : 'Could not send test push';
+      setLastPushResult({ tone: 'err', text: msg });
+      onToast(msg);
     } finally {
       setSendingTestPush(false);
+    }
+  };
+
+  const handleSendLocalTest = async () => {
+    setSendingLocalTest(true);
+    try {
+      await sendLocalTestNotification();
+      const msg = 'Local alert fired directly from this phone. Pull down shade to confirm Chrome displays it.';
+      setLastPushResult({ tone: 'ok', text: msg });
+      onToast('Local test alert fired — check notification shade');
+      const status = await fetchPushServerStatus();
+      setPushDiagnostics(await getPushDeviceDiagnostics(status.publicKey));
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Local notification failed on this browser';
+      setLastPushResult({ tone: 'err', text: msg });
+      onToast(msg);
+    } finally {
+      setSendingLocalTest(false);
     }
   };
 
@@ -2669,16 +2731,61 @@ function DeveloperAdminHub({
                   );
                 })()}
 
-                {pushServerEnabled === true && (
-                  <button
-                    type="button"
-                    disabled={sendingTestPush}
-                    onClick={() => void handleSendTestPush()}
-                    className="w-full min-h-[34px] inline-flex items-center justify-center gap-1.5 ui-btn-secondary px-3 py-1 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                {pushDiagnostics && (
+                  <div className="rounded-lg bg-slate-900/5 dark:bg-white/6 px-2.5 py-2 text-[11px] text-slate-600 dark:text-slate-300 space-y-0.5">
+                    <p>
+                      <strong className="text-slate-800 dark:text-slate-100">This phone:</strong>{' '}
+                      Permission: <span className="font-semibold">{pushDiagnostics.permission}</span> ·{' '}
+                      Worker: <span className="font-semibold">{pushDiagnostics.swState}</span> ·{' '}
+                      Subscribed:{' '}
+                      <span className="font-semibold">
+                        {pushDiagnostics.subscribed ? 'yes' : 'no'}
+                      </span>
+                    </p>
+                    {pushDiagnostics.keyMismatch && (
+                      <p className="font-semibold text-rose-700 dark:text-rose-300">
+                        Key mismatch detected — open Settings and tap Repair key so server pushes reach this phone.
+                      </p>
+                    )}
+                  </div>
+                )}
+
+                {lastPushResult && (
+                  <div
+                    role="status"
+                    className={`rounded-lg px-2.5 py-2 text-[11px] font-medium leading-relaxed ${
+                      lastPushResult.tone === 'ok'
+                        ? 'bg-emerald-500/12 text-emerald-800 dark:text-emerald-200 border border-emerald-500/25'
+                        : lastPushResult.tone === 'warn'
+                          ? 'bg-amber-500/12 text-amber-800 dark:text-amber-200 border border-amber-500/25'
+                          : 'bg-rose-500/12 text-rose-800 dark:text-rose-200 border border-rose-500/25'
+                    }`}
                   >
-                    <Bell className="w-3.5 h-3.5" />
-                    {sendingTestPush ? 'Sending test...' : 'Send test push to my device'}
-                  </button>
+                    {lastPushResult.text}
+                  </div>
+                )}
+
+                {pushServerEnabled === true && (
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      disabled={sendingTestPush || sendingLocalTest}
+                      onClick={() => void handleSendTestPush()}
+                      className="min-h-[36px] inline-flex items-center justify-center gap-1.5 ui-btn-secondary px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <Bell className="w-3.5 h-3.5 shrink-0" />
+                      {sendingTestPush ? 'Sending...' : 'Server test push'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={sendingLocalTest || sendingTestPush}
+                      onClick={() => void handleSendLocalTest()}
+                      className="min-h-[36px] inline-flex items-center justify-center gap-1.5 ui-btn-tonal px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer disabled:opacity-50"
+                    >
+                      <Bell className="w-3.5 h-3.5 shrink-0" />
+                      {sendingLocalTest ? 'Testing...' : 'Local phone test'}
+                    </button>
+                  </div>
                 )}
               </div>
 
