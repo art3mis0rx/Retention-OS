@@ -32,6 +32,8 @@ service cloud.firestore {
 
     function isValidStream(val) {
       return val is string && val.size() <= 24 && val in [
+        'class-9',
+        'class-10',
         'science-pcm',
         'science-pcb',
         'science-pcmb',
@@ -48,8 +50,11 @@ service cloud.firestore {
         'Organic Chem',
         'Inorganic Chem',
         'Chemistry',
+        'Science',
         'Maths',
         'Biology',
+        'Social Science',
+        'Hindi',
         'Accountancy',
         'Economics',
         'Business Studies',
@@ -109,6 +114,10 @@ service cloud.firestore {
         'NDA / Defence',
         'SSC / Banking',
         'CAT / MBA',
+        'Class 9 Finals',
+        'Class 10 Boards',
+        'Foundation (JEE/NEET)',
+        'Olympiad / NTSE',
         'Class 11 Finals',
         'Class 12 Boards',
         'Other Exam'
@@ -125,7 +134,8 @@ service cloud.firestore {
         'liquid-glass',
         'paper-editorial',
         'nordic-slate',
-        'obsidian-focus'
+        'obsidian-focus',
+        'crimson-atelier'
       ];
     }
 
@@ -155,15 +165,18 @@ service cloud.firestore {
 
     function isValidBacklogBySubMap(m) {
       return m is map
-        && m.keys().size() <= 21
+        && m.keys().size() <= 24
         && m.keys().hasOnly([
           'Physics',
           'Physical Chem',
           'Organic Chem',
           'Inorganic Chem',
           'Chemistry',
+          'Science',
           'Maths',
           'Biology',
+          'Social Science',
+          'Hindi',
           'Accountancy',
           'Economics',
           'Business Studies',
@@ -184,8 +197,11 @@ service cloud.firestore {
         && isValidOptBacklogCount(m, 'Organic Chem')
         && isValidOptBacklogCount(m, 'Inorganic Chem')
         && isValidOptBacklogCount(m, 'Chemistry')
+        && isValidOptBacklogCount(m, 'Science')
         && isValidOptBacklogCount(m, 'Maths')
         && isValidOptBacklogCount(m, 'Biology')
+        && isValidOptBacklogCount(m, 'Social Science')
+        && isValidOptBacklogCount(m, 'Hindi')
         && isValidOptBacklogCount(m, 'Accountancy')
         && isValidOptBacklogCount(m, 'Economics')
         && isValidOptBacklogCount(m, 'Business Studies')

@@ -23,10 +23,11 @@ import {
   DEFAULT_MATERIAL_YOU_CONFIG,
   GLASS_PRESETS,
   MATERIAL_YOU_PALETTES,
-  UI_THEME_DEFINITIONS,
+  PUBLIC_UI_THEME_DEFINITIONS,
   getMaterialYouPalette,
   getUiThemeDefinition,
 } from '../utils/scheduler';
+import { ATELIER_CODE } from './CrimsonAtelier';
 
 function getCurrentTimePasscode(): string {
   const now = new Date();
@@ -37,16 +38,23 @@ function getCurrentTimePasscode(): string {
 
 interface GlassLabLockModalProps {
   onUnlock: () => void;
+  onUnlockAtelier?: () => void;
   onClose: () => void;
 }
 
-export function GlassLabLockModal({ onUnlock, onClose }: GlassLabLockModalProps) {
+export function GlassLabLockModal({
+  onUnlock,
+  onUnlockAtelier,
+  onClose,
+}: GlassLabLockModalProps) {
   const [code, setCode] = useState('');
   const [error, setError] = useState(false);
 
   const verifyCode = useCallback(
     (candidate: string) => {
-      if (candidate === getCurrentTimePasscode()) {
+      if (candidate === ATELIER_CODE && onUnlockAtelier) {
+        onUnlockAtelier();
+      } else if (candidate === getCurrentTimePasscode()) {
         onUnlock();
       } else {
         setError(true);
@@ -55,7 +63,7 @@ export function GlassLabLockModal({ onUnlock, onClose }: GlassLabLockModalProps)
         }, 320);
       }
     },
-    [onUnlock],
+    [onUnlock, onUnlockAtelier],
   );
 
   const pushDigit = useCallback(
@@ -457,7 +465,7 @@ export function LiquidGlassLabPanel({
           role="radiogroup"
           aria-label="Interface themes"
         >
-          {UI_THEME_DEFINITIONS.map((themeDef) => {
+          {PUBLIC_UI_THEME_DEFINITIONS.map((themeDef) => {
             const active = uiStyle === themeDef.id;
             const preview: [string, string, string] =
               themeDef.id === 'material-you'

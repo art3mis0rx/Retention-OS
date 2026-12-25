@@ -60,6 +60,7 @@ import {
 import type { BackupPhotoConceptLike } from '../utils/image';
 import { PWAInstallButton } from './PWAInstallButton';
 import { GlassLabLockModal, LiquidGlassLabPanel } from './LiquidGlassLab';
+import { CrimsonAtelierPanel } from './CrimsonAtelier';
 import { GoogleSignInButton } from './GoogleSignInButton';
 import { DeveloperPerformancePanel } from './DeveloperPerformancePanel';
 import { BacklogWidgetFeedCard } from './BacklogWidgetFeedCard';
@@ -145,6 +146,7 @@ export function SettingsView({
   const lastTapAtRef = useRef(0);
   const [lockModalOpen, setLockModalOpen] = useState(false);
   const [labUnlocked, setLabUnlocked] = useState(false);
+  const [atelierUnlocked, setAtelierUnlocked] = useState(false);
   const [devPanelOpen, setDevPanelOpen] = useState(false);
 
   // Per-device background Web Push state
@@ -317,7 +319,7 @@ export function SettingsView({
   };
 
   const handleSecretTitleTap = () => {
-    if (labUnlocked) return;
+    if (labUnlocked && atelierUnlocked) return;
     const now = Date.now();
     if (now - lastTapAtRef.current > 2400) {
       tapCountRef.current = 1;
@@ -479,6 +481,25 @@ export function SettingsView({
           onLock={() => {
             setLabUnlocked(false);
             onToast('Theme Lab locked');
+          }}
+          onToast={onToast}
+        />
+      )}
+
+      {/* Secret Crimson Atelier Theme Studio (unlocked with dedicated code) */}
+      {atelierUnlocked && (
+        <CrimsonAtelierPanel
+          isDark={isDark}
+          isActive={prefs.uiStyle === 'crimson-atelier'}
+          onSetTheme={(theme) => onUpdatePrefs({ theme })}
+          onActivate={() => onUpdatePrefs({ uiStyle: 'crimson-atelier' })}
+          onReturnStandard={() => {
+            onUpdatePrefs({ uiStyle: 'material-you' });
+            onToast('Returned to standard theme');
+          }}
+          onLock={() => {
+            setAtelierUnlocked(false);
+            onToast('Crimson Atelier locked');
           }}
           onToast={onToast}
         />
@@ -1505,6 +1526,12 @@ export function SettingsView({
             } else {
               onToast('Theme Lab unlocked');
             }
+          }}
+          onUnlockAtelier={() => {
+            setLockModalOpen(false);
+            setAtelierUnlocked(true);
+            onUpdatePrefs({ uiStyle: 'crimson-atelier' });
+            onToast('Crimson Atelier unlocked');
           }}
           onClose={() => setLockModalOpen(false)}
         />

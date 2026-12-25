@@ -41,6 +41,8 @@ interface VerifiedFirebaseIdentity {
 const PUSH_SUB_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const ALLOWED_PUSH_SCOPES = new Set(['all', 'stream', 'user']);
 const ALLOWED_PUSH_STREAMS = new Set([
+  'class-9',
+  'class-10',
   'science-pcm',
   'science-pcb',
   'science-pcmb',
@@ -127,6 +129,8 @@ function getPushConfig(): {
 }
 
 const PUSH_STREAM_SHORT_LABELS: Record<string, string> = {
+  'class-9': 'Class 9',
+  'class-10': 'Class 10',
   'science-pcm': 'Science PCM',
   'science-pcb': 'Science PCB',
   'science-pcmb': 'Science PCMB',

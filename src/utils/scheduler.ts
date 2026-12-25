@@ -273,6 +273,7 @@ export interface UiThemeDefinition {
   darkPreview: [string, string, string];
   lightMetaColor: string;
   darkMetaColor: string;
+  secret?: boolean;
 }
 
 export const UI_THEME_DEFINITIONS: UiThemeDefinition[] = [
@@ -321,7 +322,21 @@ export const UI_THEME_DEFINITIONS: UiThemeDefinition[] = [
     lightMetaColor: '#F8F9FA',
     darkMetaColor: '#090A0D',
   },
+  {
+    id: 'crimson-atelier',
+    name: 'Crimson Atelier',
+    tagline: 'Blush paper & crimson cathedral with ink arches and drifting motes',
+    lightPreview: ['#FAF1EC', '#EFC4C4', '#9E1E32'],
+    darkPreview: ['#160509', '#6E0B1B', '#E25568'],
+    lightMetaColor: '#FAF1EC',
+    darkMetaColor: '#160509',
+    secret: true,
+  },
 ];
+
+export const PUBLIC_UI_THEME_DEFINITIONS: UiThemeDefinition[] = UI_THEME_DEFINITIONS.filter(
+  (t) => !t.secret,
+);
 
 export const VALID_UI_STYLES: UiStyle[] = UI_THEME_DEFINITIONS.map((t) => t.id);
 

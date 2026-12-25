@@ -39,6 +39,8 @@ export interface StreamDefinition {
 }
 
 export const ALL_STREAMS: StreamId[] = [
+  'class-9',
+  'class-10',
   'science-pcm',
   'science-pcb',
   'science-pcmb',
@@ -53,8 +55,11 @@ export const ALL_SUBJECTS: Subject[] = [
   'Organic Chem',
   'Inorganic Chem',
   'Chemistry',
+  'Science',
   'Maths',
   'Biology',
+  'Social Science',
+  'Hindi',
   'Accountancy',
   'Economics',
   'Business Studies',
@@ -91,12 +96,204 @@ export const ALL_EXAM_TARGETS: ExamTarget[] = [
   'NDA / Defence',
   'SSC / Banking',
   'CAT / MBA',
+  'Class 9 Finals',
+  'Class 10 Boards',
+  'Foundation (JEE/NEET)',
+  'Olympiad / NTSE',
   'Class 11 Finals',
   'Class 12 Boards',
   'Other Exam',
 ];
 
 export const STREAM_CONFIGS: Record<StreamId, StreamDefinition> = {
+  'class-9': {
+    id: 'class-9',
+    label: 'Class 9 (Foundation)',
+    shortLabel: 'Class 9',
+    description: 'Science, Maths, Social Science, English & Hindi — Finals, Olympiads & Foundation',
+    subjects: ['Science', 'Maths', 'Social Science', 'English', 'Hindi'],
+    exams: ['Class 9 Finals', 'Foundation (JEE/NEET)', 'Olympiad / NTSE'],
+    defaultExam: 'Class 9 Finals',
+    chapters: [
+      'Matter in Our Surroundings',
+      'Atoms and Molecules',
+      'Structure of the Atom',
+      'The Fundamental Unit of Life',
+      'Tissues',
+      'Motion',
+      'Force and Laws of Motion',
+      'Gravitation',
+      'Work and Energy',
+      'Sound',
+      'Number Systems',
+      'Polynomials',
+      'Coordinate Geometry',
+      'Linear Equations in Two Variables',
+      'Lines and Angles',
+      'Triangles',
+      'Quadrilaterals',
+      'Circles',
+      "Heron's Formula",
+      'Surface Areas and Volumes',
+      'Statistics',
+      'The French Revolution',
+      'Socialism in Europe',
+      'Nazism and the Rise of Hitler',
+      'India — Size and Location',
+      'Physical Features of India',
+      'Drainage',
+      'Climate',
+      'What Is Democracy?',
+      'Constitutional Design',
+      'Electoral Politics',
+      'People as Resource',
+      'Poverty as a Challenge',
+      'Grammar & Writing Skills',
+      'Literature & Comprehension',
+      'Hindi Vyakaran & Sahitya',
+    ],
+    mistakeCategories: [
+      'Formula forgotten',
+      'Sign / unit trap',
+      'Calculation slip',
+      'Misread question',
+      'Concept / date mix-up',
+      'No derivation clarity',
+    ],
+    formulaLabel: 'Core formula / definition / date / rule',
+    formulaPlaceholder: 'e.g. v² − u² = 2as  or  F = ma  or  French Revolution: 1789',
+    hintLabel: 'Recall cue / NCERT example / memory hook',
+    hintPlaceholder: 'One-line explanation, diagram clue, or key NCERT exception',
+    referenceNavLabel: 'Formula Guide',
+    sampleNotePlaceholder: "Hi, I'm a Class 9 student preparing for Finals / Foundation...",
+    sampleConcepts: [
+      {
+        sub: 'Science',
+        ch: 'Motion',
+        t: 'Three equations of uniformly accelerated motion',
+        f: 'v = u + at\ns = ut + ½at²\nv² − u² = 2as',
+        h: 'Valid only when acceleration a is constant; keep direction signs consistent for upward/downward motion.',
+      },
+      {
+        sub: 'Maths',
+        ch: "Heron's Formula",
+        t: 'Area of a triangle using three sides',
+        f: 's = (a + b + c) / 2\nArea = √[s(s − a)(s − b)(s − c)]',
+        h: 'Double-check units (cm vs m) before finding semi-perimeter s.',
+      },
+      {
+        sub: 'Social Science',
+        ch: 'The French Revolution',
+        t: 'Key timeline of the French Revolution',
+        f: '1789: Bastille storming · 1791: Constitution · 1793–94: Reign of Terror',
+        h: 'Link each year to its turning point: Estates General → Constitutional Monarchy → Republic.',
+      },
+    ],
+    sampleMistake: {
+      sub: 'Science',
+      ch: 'Gravitation',
+      cn: 'Mass vs weight on the Moon',
+      cat: 'Sign / unit trap',
+      what: 'Divided mass (kg) by 6 instead of weight (N) when asked for mass on the Moon.',
+      rule: 'Mass stays constant everywhere (kg). Weight becomes 1/6th on the Moon (W = mg, in N).',
+    },
+  },
+  'class-10': {
+    id: 'class-10',
+    label: 'Class 10 (Boards)',
+    shortLabel: 'Class 10',
+    description: 'Science, Maths, Social Science, English & Hindi — Boards, NTSE & Foundation',
+    subjects: ['Science', 'Maths', 'Social Science', 'English', 'Hindi'],
+    exams: ['Class 10 Boards', 'Foundation (JEE/NEET)', 'Olympiad / NTSE'],
+    defaultExam: 'Class 10 Boards',
+    chapters: [
+      'Chemical Reactions and Equations',
+      'Acids, Bases and Salts',
+      'Metals and Non-metals',
+      'Carbon and its Compounds',
+      'Life Processes',
+      'Control and Coordination',
+      'How do Organisms Reproduce?',
+      'Heredity',
+      'Light — Reflection and Refraction',
+      'The Human Eye and the Colourful World',
+      'Electricity',
+      'Magnetic Effects of Electric Current',
+      'Our Environment',
+      'Real Numbers',
+      'Polynomials',
+      'Pair of Linear Equations',
+      'Quadratic Equations',
+      'Arithmetic Progressions',
+      'Triangles',
+      'Coordinate Geometry',
+      'Introduction to Trigonometry',
+      'Applications of Trigonometry',
+      'Circles',
+      'Areas Related to Circles',
+      'Surface Areas and Volumes',
+      'Statistics',
+      'Probability',
+      'Rise of Nationalism in Europe',
+      'Nationalism in India',
+      'Resources and Development',
+      'Agriculture',
+      'Power Sharing',
+      'Federalism',
+      'Political Parties',
+      'Development',
+      'Sectors of the Indian Economy',
+      'Money and Credit',
+      'Grammar & Writing Skills',
+      'Literature & Comprehension',
+      'Hindi Vyakaran & Sahitya',
+    ],
+    mistakeCategories: [
+      'Formula forgotten',
+      'Sign / unit trap',
+      'Calculation slip',
+      'Misread question',
+      'Concept / date mix-up',
+      'No derivation clarity',
+    ],
+    formulaLabel: 'Core formula / chemical equation / date / rule',
+    formulaPlaceholder: 'e.g. 1/f = 1/v − 1/u  or  P = V²/R  or  Dandi March: 1930',
+    hintLabel: 'Board recall cue / sign convention / diagram hook',
+    hintPlaceholder: 'Quick memory cue, balanced equation tip, or NCERT keyword',
+    referenceNavLabel: 'Formula Guide',
+    sampleNotePlaceholder: "Hi, I'm a Class 10 student preparing for Board exams...",
+    sampleConcepts: [
+      {
+        sub: 'Science',
+        ch: 'Light — Reflection and Refraction',
+        t: 'Mirror formula vs Lens formula',
+        f: 'Mirror: 1/f = 1/v + 1/u  ;  m = −v/u\nLens:   1/f = 1/v − 1/u  ;  m = v/u',
+        h: 'Object distance u is always negative. Concave mirror/lens: f < 0. Convex mirror/lens: f > 0.',
+      },
+      {
+        sub: 'Maths',
+        ch: 'Quadratic Equations',
+        t: 'Quadratic formula & discriminant nature of roots',
+        f: 'x = (−b ± √D) / 2a  ;  D = b² − 4ac\nD > 0: real & distinct · D = 0: equal · D < 0: no real roots',
+        h: 'Compute D first before taking the square root; watch the minus sign on b.',
+      },
+      {
+        sub: 'Social Science',
+        ch: 'Nationalism in India',
+        t: 'Non-Cooperation vs Civil Disobedience anchors',
+        f: '1920: Non-Cooperation · 1922: Chauri Chaura · 1930: Dandi March (Salt Satyagraha)',
+        h: 'Non-Cooperation refused cooperation; Civil Disobedience deliberately broke colonial laws like the salt tax.',
+      },
+    ],
+    sampleMistake: {
+      sub: 'Science',
+      ch: 'Light — Reflection and Refraction',
+      cn: 'Focal length sign in concave vs convex mirror',
+      cat: 'Sign / unit trap',
+      what: 'Used positive focal length for a concave mirror in 1/f = 1/v + 1/u.',
+      rule: 'In New Cartesian sign convention: concave = −ve f, convex = +ve f, and u is always −ve.',
+    },
+  },
   'science-pcm': {
     id: 'science-pcm',
     label: 'Science (PCM · Maths)',
@@ -583,8 +780,11 @@ export const SUBJECT_COLOR_PALETTE: Record<Subject, string> = {
   'Organic Chem': '#f59e0b',
   'Inorganic Chem': '#14b8a6',
   Chemistry: '#8b5cf6',
+  Science: '#0ea5e9',
   Maths: '#ec4899',
   Biology: '#10b981',
+  'Social Science': '#d97706',
+  Hindi: '#f43f5e',
   Accountancy: '#4f46e5',
   Economics: '#0ea5e9',
   'Business Studies': '#f59e0b',
@@ -607,8 +807,11 @@ export const SUBJECT_SHORT_LABELS: Record<Subject, string> = {
   'Organic Chem': 'O.Chem',
   'Inorganic Chem': 'I.Chem',
   Chemistry: 'Chem',
+  Science: 'Sci',
   Maths: 'Maths',
   Biology: 'Bio',
+  'Social Science': 'SST',
+  Hindi: 'Hindi',
   Accountancy: 'Accts',
   Economics: 'Econ',
   'Business Studies': 'BST',
@@ -677,6 +880,10 @@ export function coerceExamForStream(stream: StreamId, exam: unknown): ExamTarget
 
 export function inferStreamFromExam(exam: unknown): StreamId {
   if (!isValidExamTarget(exam)) return 'science-pcm';
+  if (exam === 'Class 9 Finals') return 'class-9';
+  if (exam === 'Class 10 Boards' || exam === 'Foundation (JEE/NEET)' || exam === 'Olympiad / NTSE') {
+    return 'class-10';
+  }
   if (exam === 'NEET UG' || exam === 'CUET (Biology)') return 'science-pcb';
   if (exam === 'IAT / IISER') return 'science-pcmb';
   if (
@@ -745,11 +952,21 @@ export function getBrandPrefix(stream: StreamId, exam: ExamTarget): string {
       return 'SSC';
     case 'CAT / MBA':
       return 'CAT';
+    case 'Class 9 Finals':
+      return '9th';
+    case 'Class 10 Boards':
+      return '10th';
+    case 'Foundation (JEE/NEET)':
+      return 'Foundation';
+    case 'Olympiad / NTSE':
+      return 'Olympiad';
     case 'Class 11 Finals':
       return '11th';
     case 'Class 12 Boards':
       return '12th';
     default:
+      if (stream === 'class-9') return '9th';
+      if (stream === 'class-10') return '10th';
       if (stream === 'commerce') return 'Commerce';
       if (stream === 'humanities') return 'Arts';
       if (stream === 'science-pcb') return 'Bio';
@@ -826,6 +1043,17 @@ export function getExamMarkingMeta(stream: StreamId, exam: ExamTarget): ExamMark
         schemeLabel: '+1 correct, −0.25 wrong',
         description: `Generates 5 exam-calibrated MCQs targeting your logged concepts and traps with +1 / −0.25 marking.`,
       };
+    case 'Foundation (JEE/NEET)':
+      return {
+        title: `Foundation (${getStreamConfig(stream).shortLabel}) quiz`,
+        positive: 4,
+        negative: 1,
+        schemeLabel: '+4 correct, −1 wrong',
+        description: `Generates 5 Foundation-level concept & application MCQs across your ${getStreamConfig(stream).shortLabel} subjects with +4 / −1 marking.`,
+      };
+    case 'Class 9 Finals':
+    case 'Class 10 Boards':
+    case 'Olympiad / NTSE':
     case 'Class 11 Finals':
     case 'Class 12 Boards':
       return {

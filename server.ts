@@ -24,6 +24,8 @@ const PORT = Number(process.env.PORT) || 3000;
 const isProd = process.env.NODE_ENV === 'production';
 
 const STREAM_LABELS: Record<string, string> = {
+  'class-9': 'Class 9 Foundation (Science, Maths, Social Science, English, Hindi)',
+  'class-10': 'Class 10 Boards (Science, Maths, Social Science, English, Hindi)',
   'science-pcm': 'Science (PCM — Physics, Chemistry, Mathematics)',
   'science-pcb': 'Science (PCB — Biology, Physics, Chemistry)',
   'science-pcmb': 'Science (PCMB — Physics, Chemistry, Mathematics, Biology)',
@@ -33,6 +35,8 @@ const STREAM_LABELS: Record<string, string> = {
 };
 
 const PUSH_STREAM_SHORT_LABELS: Record<string, string> = {
+  'class-9': 'Class 9',
+  'class-10': 'Class 10',
   'science-pcm': 'Science PCM',
   'science-pcb': 'Science PCB',
   'science-pcmb': 'Science PCMB',
@@ -163,6 +167,8 @@ if (PUSH_CONFIGURED) {
 const PUSH_SUB_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const ALLOWED_PUSH_SCOPES = new Set(['all', 'stream', 'user']);
 const ALLOWED_PUSH_STREAMS = new Set([
+  'class-9',
+  'class-10',
   'science-pcm',
   'science-pcb',
   'science-pcmb',

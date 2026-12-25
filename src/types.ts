@@ -1,4 +1,6 @@
 export type StreamId =
+  | 'class-9'
+  | 'class-10'
   | 'science-pcm'
   | 'science-pcb'
   | 'science-pcmb'
@@ -12,8 +14,11 @@ export type Subject =
   | 'Organic Chem'
   | 'Inorganic Chem'
   | 'Chemistry'
+  | 'Science'
   | 'Maths'
   | 'Biology'
+  | 'Social Science'
+  | 'Hindi'
   | 'Accountancy'
   | 'Economics'
   | 'Business Studies'
@@ -49,6 +54,10 @@ export type ExamTarget =
   | 'NDA / Defence'
   | 'SSC / Banking'
   | 'CAT / MBA'
+  | 'Class 9 Finals'
+  | 'Class 10 Boards'
+  | 'Foundation (JEE/NEET)'
+  | 'Olympiad / NTSE'
   | 'Class 11 Finals'
   | 'Class 12 Boards'
   | 'Other Exam';
@@ -161,7 +170,8 @@ export type UiStyle =
   | 'liquid-glass'
   | 'paper-editorial'
   | 'nordic-slate'
-  | 'obsidian-focus';
+  | 'obsidian-focus'
+  | 'crimson-atelier';
 
 export type MaterialSeedId =
   | 'terracotta'

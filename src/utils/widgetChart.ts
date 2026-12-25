@@ -7,8 +7,11 @@ export const SUBJECT_COLORS: Record<string, string> = {
   'Organic Chem': '#d97706',
   'Inorganic Chem': '#0d9488',
   Chemistry: '#8b5cf6',
+  Science: '#0284c7',
   Maths: '#db2777',
   Biology: '#059669',
+  'Social Science': '#b45309',
+  Hindi: '#e11d48',
   Accountancy: '#4f46e5',
   Economics: '#0284c7',
   'Business Studies': '#d97706',
@@ -31,8 +34,11 @@ export const SUBJECT_SHORT: Record<string, string> = {
   'Organic Chem': 'O.Chem',
   'Inorganic Chem': 'I.Chem',
   Chemistry: 'Chem',
+  Science: 'Sci',
   Maths: 'Maths',
   Biology: 'Bio',
+  'Social Science': 'SST',
+  Hindi: 'Hindi',
   Accountancy: 'Accts',
   Economics: 'Econ',
   'Business Studies': 'BST',
@@ -75,7 +81,8 @@ export type WidgetChartStyle =
   | 'liquid-glass'
   | 'paper-editorial'
   | 'nordic-slate'
-  | 'obsidian-focus';
+  | 'obsidian-focus'
+  | 'crimson-atelier';
 
 export type WidgetChartSeed =
   | 'terracotta'
@@ -135,6 +142,7 @@ const VALID_STYLES: WidgetChartStyle[] = [
   'paper-editorial',
   'nordic-slate',
   'obsidian-focus',
+  'crimson-atelier',
 ];
 
 const VALID_SEEDS: WidgetChartSeed[] = [
@@ -285,6 +293,22 @@ function resolveWidgetPalette(
           cardBg: '#FFFFFF', cardBorder: '#D4D9E0', textPrimary: '#111317', textMuted: '#4E5561',
           textSubtle: '#636A76', grid: 'rgba(17,19,23,0.11)', axisLine: 'rgba(17,19,23,0.19)',
           divider: 'rgba(17,19,23,0.10)', track: '#E5E8ED', accent: '#057A55',
+          trendDown, trendUp, trendFlat,
+        };
+  }
+
+  if (style === 'crimson-atelier') {
+    return isDark
+      ? {
+          cardBg: '#260910', cardBorder: 'rgba(244,205,210,0.24)', textPrimary: '#FAF0EE', textMuted: '#D7A7AE',
+          textSubtle: '#BA858E', grid: 'rgba(244,205,210,0.13)', axisLine: 'rgba(244,205,210,0.22)',
+          divider: 'rgba(244,205,210,0.14)', track: '#42121D', accent: '#E25568',
+          trendDown, trendUp, trendFlat,
+        }
+      : {
+          cardBg: '#FFF9F5', cardBorder: 'rgba(74,28,36,0.22)', textPrimary: '#2B1015', textMuted: '#6B3B43',
+          textSubtle: '#85535C', grid: 'rgba(74,28,36,0.11)', axisLine: 'rgba(74,28,36,0.20)',
+          divider: 'rgba(74,28,36,0.12)', track: '#F2E0DE', accent: '#9E1E32',
           trendDown, trendUp, trendFlat,
         };
   }

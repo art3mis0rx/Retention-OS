@@ -2410,3 +2410,444 @@ html[data-ui="obsidian-focus"] .about-progress-fill {
 .sanctuary-divider {
   border-color: color-mix(in srgb, currentColor 10%, transparent);
 }
+
+/* ==========================================================================
+   Crimson Atelier (Secret Theme) — Blush Paper & Crimson Cathedral
+   Completely scoped to html[data-ui="crimson-atelier"]
+   ========================================================================== */
+
+html[data-ui="crimson-atelier"] {
+  --th-surface: #FAF1EC;
+  --th-surface-low: rgba(252, 241, 236, 0.72);
+  --th-surface-card: rgba(255, 249, 245, 0.76);
+  --th-surface-card-strong: rgba(255, 250, 246, 0.9);
+  --th-surface-high: rgba(244, 224, 222, 0.85);
+  --th-surface-inset: rgba(245, 228, 225, 0.62);
+  --th-border: rgba(74, 28, 36, 0.17);
+  --th-border-strong: rgba(74, 28, 36, 0.3);
+  --th-facet-line: rgba(158, 30, 50, 0.16);
+  --th-primary: #9E1E32;
+  --th-on-primary: #FFF9F5;
+  --th-primary-soft: rgba(223, 152, 158, 0.32);
+  --th-on-primary-soft: #5E1220;
+  --th-on-surface: #2B1015;
+  --th-on-surface-muted: #6B3B43;
+  --th-moon: #CFCFD3;
+  --th-radius: 16px;
+  --th-btn-radius: 10px;
+  --th-shadow: 0 10px 30px -16px rgba(74, 28, 36, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.75);
+  --th-shadow-modal: 0 24px 56px -16px rgba(58, 16, 24, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+  --atelier-font-display: 'Cormorant Garamond', 'Fraunces', Georgia, serif;
+}
+
+html[data-ui="crimson-atelier"].dark {
+  --th-surface: #160509;
+  --th-surface-low: rgba(30, 7, 13, 0.74);
+  --th-surface-card: rgba(38, 9, 16, 0.74);
+  --th-surface-card-strong: rgba(44, 11, 19, 0.9);
+  --th-surface-high: rgba(68, 16, 28, 0.82);
+  --th-surface-inset: rgba(26, 5, 10, 0.58);
+  --th-border: rgba(244, 205, 210, 0.18);
+  --th-border-strong: rgba(244, 205, 210, 0.32);
+  --th-facet-line: rgba(244, 205, 210, 0.22);
+  --th-primary: #E25568;
+  --th-on-primary: #1F050A;
+  --th-primary-soft: rgba(158, 20, 40, 0.38);
+  --th-on-primary-soft: #FCE8EA;
+  --th-on-surface: #FAF0EE;
+  --th-on-surface-muted: #D7A7AE;
+  --th-moon: #E7D8DA;
+  --th-shadow: 0 14px 36px -16px rgba(8, 1, 3, 0.72), inset 0 1px 0 rgba(244, 205, 210, 0.12);
+  --th-shadow-modal: 0 28px 64px -16px rgba(6, 0, 2, 0.85), inset 0 1px 0 rgba(244, 205, 210, 0.18);
+}
+
+html[data-ui="crimson-atelier"] body {
+  background-color: var(--th-surface);
+  color: var(--th-on-surface);
+}
+
+html[data-ui="crimson-atelier"] .atelier-canvas-base {
+  background-color: var(--th-surface);
+}
+
+/* Wide-tracked editorial serif display headers, crisp readable body */
+html[data-ui="crimson-atelier"] .font-display,
+html[data-ui="crimson-atelier"] h1 {
+  font-family: var(--atelier-font-display);
+  font-weight: 500;
+  letter-spacing: 0.08em;
+  text-wrap: balance;
+}
+
+html[data-ui="crimson-atelier"] h1 {
+  font-size: clamp(1.9rem, 2.8vw, 2.5rem);
+  line-height: 1.08;
+}
+
+html[data-ui="crimson-atelier"] h2 {
+  font-family: var(--atelier-font-display);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+/* Ensure subtle rose-ink contrast on slate utility text inside Atelier */
+html[data-ui="crimson-atelier"]:not(.dark) .text-slate-900,
+html[data-ui="crimson-atelier"]:not(.dark) .text-slate-950 {
+  color: #2B1015;
+}
+html[data-ui="crimson-atelier"]:not(.dark) .text-slate-600,
+html[data-ui="crimson-atelier"]:not(.dark) .text-slate-500 {
+  color: #6B3B43;
+}
+html[data-ui="crimson-atelier"].dark .dark\:text-white,
+html[data-ui="crimson-atelier"].dark .dark\:text-slate-100 {
+  color: #FAF0EE;
+}
+html[data-ui="crimson-atelier"].dark .dark\:text-slate-300,
+html[data-ui="crimson-atelier"].dark .dark\:text-slate-400 {
+  color: #D7A7AE;
+}
+
+/* Translucent Vellum / Smoked-Ruby Cards with Faceted Ink Sheen */
+html[data-ui="crimson-atelier"] .liquid-glass {
+  background: var(--th-surface-card);
+  backdrop-filter: blur(12px) saturate(1.08);
+  -webkit-backdrop-filter: blur(12px) saturate(1.08);
+  border: 1px solid var(--th-border);
+  border-radius: var(--th-radius);
+  box-shadow: var(--th-shadow);
+  transition: background-color 200ms ease, border-color 220ms ease, box-shadow 220ms ease;
+}
+
+html[data-ui="crimson-atelier"] .liquid-glass:not(.sticky):not(.fixed) {
+  position: relative;
+}
+
+html[data-ui="crimson-atelier"] .liquid-glass-strong {
+  background: var(--th-surface-card-strong);
+  backdrop-filter: blur(16px) saturate(1.1);
+  -webkit-backdrop-filter: blur(16px) saturate(1.1);
+  border: 1px solid var(--th-border-strong);
+  border-radius: var(--th-radius);
+  box-shadow: var(--th-shadow-modal);
+}
+
+html[data-ui="crimson-atelier"] .liquid-glass-strong:not(.sticky):not(.fixed) {
+  position: relative;
+}
+
+/* Fine architectural facet cutlines on card edges (purely visual, never blocks clicks) */
+html[data-ui="crimson-atelier"] .liquid-glass::before,
+html[data-ui="crimson-atelier"] .liquid-glass-strong::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(
+    132deg,
+    var(--th-facet-line) 0%,
+    transparent 24%,
+    transparent 76%,
+    var(--th-facet-line) 100%
+  );
+  opacity: 0.42;
+}
+
+html[data-ui="crimson-atelier"] .liquid-glass::after,
+html[data-ui="crimson-atelier"] .liquid-glass-strong::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 24px;
+  height: 24px;
+  pointer-events: none;
+  border-top: 1px solid var(--th-border-strong);
+  border-right: 1px solid var(--th-border-strong);
+  border-top-right-radius: inherit;
+  opacity: 0.72;
+}
+
+html[data-ui="crimson-atelier"] .liquid-glass-inset {
+  background: var(--th-surface-inset);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1px solid var(--th-border);
+  box-shadow: none;
+}
+
+/* Sidebar & Mobile Top Header — Arched Cathedral Glass Frame */
+html[data-ui="crimson-atelier"] .m3-sidebar {
+  background: var(--th-surface-low);
+  backdrop-filter: blur(14px) saturate(1.08);
+  -webkit-backdrop-filter: blur(14px) saturate(1.08);
+  border: 1px solid var(--th-border);
+  border-radius: var(--th-radius);
+  box-shadow: var(--th-shadow);
+}
+
+html[data-ui="crimson-atelier"] .m3-nav-pill {
+  background: var(--th-primary-soft);
+  color: var(--th-on-primary-soft);
+  border: 1px solid color-mix(in srgb, var(--th-primary) 34%, transparent);
+  border-radius: 12px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+html[data-ui="crimson-atelier"] .m3-nav-idle {
+  border-radius: 12px;
+  color: var(--th-on-surface-muted);
+}
+
+html[data-ui="crimson-atelier"] .m3-fab {
+  background: var(--th-primary);
+  color: var(--th-on-primary);
+  border: 1px solid color-mix(in srgb, var(--th-primary) 65%, white 18%);
+  border-radius: var(--th-btn-radius);
+  box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--th-primary) 60%, transparent);
+  letter-spacing: 0.04em;
+}
+
+html[data-ui="crimson-atelier"] .m3-fab:hover {
+  filter: brightness(1.06);
+}
+
+html[data-ui="crimson-atelier"] .m3-accent-text,
+html[data-ui="crimson-atelier"] .ui-accent-text {
+  color: var(--th-primary);
+}
+
+/* Buttons, Segmented Controls, Chips & Inputs */
+html[data-ui="crimson-atelier"] .ui-btn-primary {
+  background: var(--th-primary);
+  color: var(--th-on-primary);
+  border: 1px solid color-mix(in srgb, var(--th-primary) 72%, transparent);
+  border-radius: var(--th-btn-radius);
+  box-shadow: 0 6px 16px -8px color-mix(in srgb, var(--th-primary) 55%, transparent);
+  letter-spacing: 0.02em;
+}
+
+html[data-ui="crimson-atelier"] .ui-btn-primary:hover {
+  filter: brightness(1.06);
+}
+
+html[data-ui="crimson-atelier"] .ui-btn-secondary {
+  background: var(--th-surface-inset);
+  color: var(--th-on-surface);
+  border: 1px solid var(--th-border);
+  border-radius: var(--th-btn-radius);
+}
+
+html[data-ui="crimson-atelier"] .ui-btn-secondary:hover {
+  background: var(--th-surface-high);
+  border-color: var(--th-border-strong);
+}
+
+html[data-ui="crimson-atelier"] .ui-btn-tonal {
+  background: var(--th-primary-soft);
+  color: var(--th-on-primary-soft);
+  border: 1px solid color-mix(in srgb, var(--th-primary) 26%, transparent);
+  border-radius: var(--th-btn-radius);
+}
+
+html[data-ui="crimson-atelier"] .ui-segmented {
+  background: var(--th-surface-inset);
+  border: 1px solid var(--th-border);
+  border-radius: 12px;
+}
+
+html[data-ui="crimson-atelier"] .ui-segment {
+  color: var(--th-on-surface-muted);
+  border-radius: 9px;
+}
+
+html[data-ui="crimson-atelier"] .ui-segment[data-active="true"] {
+  background: var(--th-surface-card-strong);
+  color: var(--th-on-surface);
+  border: 1px solid var(--th-border-strong);
+  box-shadow: 0 2px 8px -4px rgba(74, 28, 36, 0.25);
+}
+
+html[data-ui="crimson-atelier"] .ui-chip {
+  background: var(--th-surface-inset);
+  color: var(--th-on-surface-muted);
+  border: 1px solid var(--th-border);
+  border-radius: 999px;
+}
+
+html[data-ui="crimson-atelier"] .ui-chip[data-active="true"] {
+  background: var(--th-primary-soft);
+  color: var(--th-on-primary-soft);
+  border-color: color-mix(in srgb, var(--th-primary) 45%, transparent);
+}
+
+html[data-ui="crimson-atelier"] .ui-icon-btn {
+  background: var(--th-surface-inset);
+  color: var(--th-on-surface);
+  border: 1px solid var(--th-border);
+  border-radius: 999px;
+}
+
+html[data-ui="crimson-atelier"] .ui-icon-btn:hover {
+  background: var(--th-surface-high);
+  border-color: var(--th-border-strong);
+}
+
+html[data-ui="crimson-atelier"] .ui-input {
+  background: var(--th-surface-card-strong);
+  color: var(--th-on-surface);
+  border: 1px solid var(--th-border-strong);
+  border-radius: var(--th-btn-radius);
+}
+
+html[data-ui="crimson-atelier"] .ui-input:focus {
+  border-color: var(--th-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--th-primary) 22%, transparent);
+}
+
+/* Celestial Orbital Switch Track & Pearl Knob */
+html[data-ui="crimson-atelier"] .ui-switch-track {
+  background: var(--th-surface-inset);
+  border: 1px solid var(--th-border-strong);
+}
+
+html[data-ui="crimson-atelier"] .ui-switch-track[data-checked="true"] {
+  background: var(--th-primary);
+  border-color: var(--th-primary);
+}
+
+html[data-ui="crimson-atelier"] .ui-switch-track .ui-switch-thumb {
+  background: var(--th-moon);
+  box-shadow: 0 0 0 1px rgba(74, 28, 36, 0.25);
+}
+
+html[data-ui="crimson-atelier"] .ui-switch-track[data-checked="true"] .ui-switch-thumb {
+  background: #FFF9F5;
+  box-shadow: 0 0 8px rgba(255, 240, 236, 0.65);
+}
+
+/* Progress Tracks, Timer, Breathe Orb & Modal Sheets */
+html[data-ui="crimson-atelier"] .ui-progress-track {
+  background: var(--th-surface-high);
+  border: 1px solid var(--th-border);
+}
+
+html[data-ui="crimson-atelier"] .ui-progress-fill,
+html[data-ui="crimson-atelier"] .about-progress-fill {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--th-primary) 75%, #C83E4D) 0%,
+    var(--th-primary) 100%
+  );
+}
+
+html[data-ui="crimson-atelier"] .ui-timer-text {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  color: var(--th-on-surface);
+}
+
+html[data-ui="crimson-atelier"] .ui-breathe-orb {
+  background: radial-gradient(
+    circle at 38% 32%,
+    var(--th-moon) 0%,
+    color-mix(in srgb, var(--th-primary) 70%, transparent) 55%,
+    var(--th-primary) 100%
+  );
+  box-shadow:
+    0 0 0 1px var(--th-border-strong),
+    0 0 0 10px color-mix(in srgb, var(--th-primary) 12%, transparent),
+    0 12px 28px -8px color-mix(in srgb, var(--th-primary) 42%, transparent);
+}
+
+html[data-ui="crimson-atelier"] .ui-highlight-card {
+  box-shadow: var(--th-shadow);
+  border-color: var(--th-primary);
+}
+
+html[data-ui="crimson-atelier"] .glide-sheen::after {
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--th-primary) 62%, var(--th-moon)) 50%,
+    transparent 100%
+  );
+}
+
+@media (min-width: 640px) {
+  html[data-ui="crimson-atelier"] .ui-modal-sheet {
+    border-bottom-left-radius: var(--th-radius);
+    border-bottom-right-radius: var(--th-radius);
+  }
+}
+
+/* Atelier Volumetric Diagonal Crimson Light Shafts (Dark Mode) */
+.atelier-shafts {
+  background:
+    linear-gradient(
+      132deg,
+      transparent 8%,
+      rgba(226, 85, 104, 0.14) 17%,
+      transparent 28%,
+      transparent 44%,
+      rgba(201, 42, 60, 0.18) 54%,
+      transparent 66%,
+      transparent 78%,
+      rgba(244, 205, 210, 0.08) 85%,
+      transparent 94%
+    );
+  animation: atelier-shaft-breathe 16s ease-in-out infinite;
+  will-change: opacity;
+}
+
+@keyframes atelier-shaft-breathe {
+  0%, 100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+/* Atelier Drifting Dust Motes (Compositor-Only Transform + Opacity) */
+@keyframes atelier-mote-drift {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  33% {
+    transform: translate3d(10px, -18px, 0);
+  }
+  66% {
+    transform: translate3d(-8px, -32px, 0);
+  }
+}
+
+@keyframes atelier-mote-drift-alt {
+  0%, 100% {
+    transform: translate3d(0, 0, 0);
+  }
+  50% {
+    transform: translate3d(-14px, -24px, 0);
+  }
+}
+
+.atelier-mote {
+  animation: atelier-mote-drift 18s ease-in-out infinite;
+  will-change: transform;
+}
+
+.atelier-mote-alt {
+  animation-name: atelier-mote-drift-alt;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atelier-shafts,
+  .atelier-mote,
+  .atelier-mote-alt {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+

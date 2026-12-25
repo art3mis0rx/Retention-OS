@@ -285,6 +285,8 @@ export const PUSH_TOPIC_PRESETS = [
 ] as const;
 
 const PUSH_STREAM_SHORT_LABELS: Record<string, string> = {
+  'class-9': 'Class 9',
+  'class-10': 'Class 10',
   'science-pcm': 'Science PCM',
   'science-pcb': 'Science PCB',
   'science-pcmb': 'Science PCMB',

@@ -26,6 +26,7 @@ import {
 } from '../utils/firestoreSync';
 import {
   MATERIAL_YOU_PALETTES,
+  PUBLIC_UI_THEME_DEFINITIONS,
   UI_THEME_DEFINITIONS,
   getMaterialYouPalette,
   getUiThemeDefinition,
@@ -767,7 +768,7 @@ export function BacklogWidgetFeedCard({
                             ))}
                           </div>
                           <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                            {UI_THEME_DEFINITIONS.map((def) => (
+                            {PUBLIC_UI_THEME_DEFINITIONS.map((def) => (
                               <button
                                 key={def.id}
                                 type="button"

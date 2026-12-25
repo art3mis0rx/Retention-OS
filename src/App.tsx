@@ -94,6 +94,7 @@ import { AuthAccessGate } from './components/AuthAccessGate';
 import { DeveloperView } from './components/DeveloperView';
 import { DeveloperAnnouncementModal } from './components/DeveloperAnnouncementModal';
 import { AboutView } from './components/AboutView';
+import { CrimsonAtelierBackdrop } from './components/CrimsonAtelier';
 import { BUILD_INFO } from './utils/buildInfo';
 import {
   mergeConceptPhotosFromBackup,
@@ -741,6 +742,7 @@ export default function App() {
 
   const isDark = state.prefs.theme === 'dark';
   const isGlassTheme = state.prefs.uiStyle === 'liquid-glass';
+  const isAtelierTheme = state.prefs.uiStyle === 'crimson-atelier';
   const isSolidTheme = !isGlassTheme;
 
   const setTheme = (theme: 'light' | 'dark') => {
@@ -1655,12 +1657,13 @@ export default function App() {
     <MotionConfig reducedMotion="user">
     <div className="min-h-dvh flex flex-col md:flex-row relative overflow-x-clip text-slate-900 dark:text-slate-100">
       {/* Calm breathing ambient warmth & subtle tactile surface grain */}
-      {isSolidTheme && hasAppAccess && googleUser && (
+      {isSolidTheme && !isAtelierTheme && hasAppAccess && googleUser && (
         <div aria-hidden="true" className="fixed inset-0 -z-10 pointer-events-none overflow-hidden select-none">
           <div className="absolute -inset-[18%] sanctuary-ambient-bg sanctuary-orb-a" />
           <div className="absolute -inset-[18%] sanctuary-ambient-bg-alt sanctuary-orb-b" />
         </div>
       )}
+      {isAtelierTheme && <CrimsonAtelierBackdrop isDark={isDark} />}
       {hasAppAccess && googleUser && <div aria-hidden="true" className="sanctuary-grain" />}
 
       {/* High-Definition Sculptural Prism Studio Backdrop & Crisp Optical Grid (Liquid Glass mode only) */}

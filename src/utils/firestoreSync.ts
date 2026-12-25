@@ -176,6 +176,7 @@ const VALID_UI_STYLES: UiStyle[] = [
   'paper-editorial',
   'nordic-slate',
   'obsidian-focus',
+  'crimson-atelier',
 ];
 
 function sanitizeUiStyle(val: unknown): UiStyle {
