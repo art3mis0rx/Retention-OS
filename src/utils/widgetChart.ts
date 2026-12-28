@@ -1,31 +1,32 @@
 export const WIDGET_TOKEN_REGEX = /^wf_[a-f0-9]{48}$/;
 export const WIDGET_HISTORY_ENTRY_REGEX = /^(\d{4}-\d{2}-\d{2}):(\d{1,4})$/;
+export const WIDGET_SUB_HISTORY_ENTRY_REGEX = /^(\d{4}-\d{2}-\d{2})\|(.*)$/;
 
 export const SUBJECT_COLORS: Record<string, string> = {
   Physics: '#6366f1',
   'Physical Chem': '#8b5cf6',
-  'Organic Chem': '#d97706',
-  'Inorganic Chem': '#0d9488',
+  'Organic Chem': '#f59e0b',
+  'Inorganic Chem': '#14b8a6',
   Chemistry: '#8b5cf6',
-  Science: '#0284c7',
-  Maths: '#db2777',
-  Biology: '#059669',
-  'Social Science': '#b45309',
-  Hindi: '#e11d48',
+  Science: '#0ea5e9',
+  Maths: '#ec4899',
+  Biology: '#10b981',
+  'Social Science': '#d97706',
+  Hindi: '#f43f5e',
   Accountancy: '#4f46e5',
-  Economics: '#0284c7',
-  'Business Studies': '#d97706',
-  'Commercial Law': '#9333ea',
-  'Applied Maths': '#db2777',
-  History: '#b45309',
+  Economics: '#0ea5e9',
+  'Business Studies': '#f59e0b',
+  'Commercial Law': '#a855f7',
+  'Applied Maths': '#ec4899',
+  History: '#d97706',
   'Political Science': '#6366f1',
-  Geography: '#059669',
-  English: '#0891b2',
+  Geography: '#10b981',
+  English: '#06b6d4',
   'Quantitative Aptitude': '#6366f1',
   'Logical Reasoning': '#8b5cf6',
-  'Verbal & English': '#0284c7',
-  'General Awareness': '#d97706',
-  'Core Domain': '#059669',
+  'Verbal & English': '#0ea5e9',
+  'General Awareness': '#f59e0b',
+  'Core Domain': '#10b981',
 };
 
 export const SUBJECT_SHORT: Record<string, string> = {
@@ -60,6 +61,11 @@ export interface WidgetHistoryPoint {
   total: number;
 }
 
+export interface WidgetSubHistoryPoint {
+  date: string;
+  bySub: Record<string, number>;
+}
+
 export interface WidgetFeedPayload {
   total: number;
   date: string;
@@ -69,6 +75,7 @@ export interface WidgetFeedPayload {
   topSubject: string;
   topCount: number;
   history: WidgetHistoryPoint[];
+  subHistory?: WidgetSubHistoryPoint[];
   updatedAt: string;
 }
 
@@ -76,6 +83,7 @@ export type WidgetChartTheme = 'dark' | 'light';
 export type WidgetChartDays = 7 | 14 | 30;
 export type WidgetChartSize = '4x3' | '4x2' | '4x4' | '2x2';
 export type WidgetTextScale = 'normal' | 'large' | 'xl';
+export type WidgetChartView = 'trend' | 'subjects' | 'bars' | 'ring';
 export type WidgetChartStyle =
   | 'material-you'
   | 'liquid-glass'
@@ -99,6 +107,7 @@ export type WidgetChartSeed =
 export interface WidgetChartOptions {
   theme: WidgetChartTheme;
   days: WidgetChartDays;
+  chart: WidgetChartView;
   style: WidgetChartStyle;
   seed: WidgetChartSeed;
   size: WidgetChartSize;
@@ -108,6 +117,7 @@ export interface WidgetChartOptions {
   strokeWidth: number; // 2 to 6
   accentHex?: string; // optional custom hex override without '#'
   title?: string; // optional custom title
+  subjectFilter?: string; // optional single subject filter for 'subjects' multi-line mode
   showHeader: boolean;
   showDelta: boolean;
   showGrid: boolean;
@@ -119,6 +129,7 @@ export interface WidgetChartOptions {
 export const DEFAULT_WIDGET_OPTIONS: WidgetChartOptions = {
   theme: 'dark',
   days: 30,
+  chart: 'trend',
   style: 'material-you',
   seed: 'terracotta',
   size: '4x3',
@@ -128,6 +139,7 @@ export const DEFAULT_WIDGET_OPTIONS: WidgetChartOptions = {
   strokeWidth: 4,
   accentHex: '',
   title: '',
+  subjectFilter: '',
   showHeader: true,
   showDelta: true,
   showGrid: true,
@@ -428,9 +440,23 @@ export function parseChartQueryParams(query: Record<string, unknown>): WidgetCha
   const accentHex = /^[a-f0-9]{6}$/i.test(rawAccent) ? rawAccent.toLowerCase() : '';
   const rawTitle = get('title').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 32);
 
+  const rawChart = get('chart').toLowerCase();
+  const chart: WidgetChartView =
+    rawChart === 'subjects' || rawChart === 'subject' || rawChart === 'lines' || rawChart === 'line'
+      ? 'subjects'
+      : rawChart === 'bars' || rawChart === 'bar'
+        ? 'bars'
+        : rawChart === 'ring' || rawChart === 'donut'
+          ? 'ring'
+          : 'trend';
+
+  const rawSubFilter = get('sub').trim();
+  const subjectFilter = rawSubFilter && rawSubFilter in SUBJECT_COLORS ? rawSubFilter : '';
+
   return {
     theme,
     days,
+    chart,
     style,
     seed,
     size,
@@ -440,6 +466,7 @@ export function parseChartQueryParams(query: Record<string, unknown>): WidgetCha
     strokeWidth: clampFloat(get('stroke'), DEFAULT_WIDGET_OPTIONS.strokeWidth, 2, 6),
     accentHex,
     title: rawTitle,
+    subjectFilter,
     showHeader: parseBool(get('header'), DEFAULT_WIDGET_OPTIONS.showHeader),
     showDelta: parseBool(get('delta'), DEFAULT_WIDGET_OPTIONS.showDelta),
     showGrid: parseBool(get('grid'), DEFAULT_WIDGET_OPTIONS.showGrid),
@@ -454,6 +481,10 @@ export function serializeWidgetQueryParams(opts: WidgetChartOptions): string {
   params.set('theme', opts.theme);
   params.set('style', opts.style);
   if (opts.style === 'material-you') params.set('seed', opts.seed);
+  if (opts.chart !== 'trend') params.set('chart', opts.chart);
+  if (opts.chart === 'subjects' && opts.subjectFilter && opts.subjectFilter in SUBJECT_COLORS) {
+    params.set('sub', opts.subjectFilter);
+  }
   params.set('size', opts.size);
   params.set('scale', opts.textScale);
   params.set('days', String(opts.days));
@@ -519,6 +550,32 @@ export function decodeFirestoreFieldsToWidgetPayload(
   history.sort((a, b) => a.date.localeCompare(b.date));
   const boundedHistory = history.slice(-30);
 
+  const subHistory: WidgetSubHistoryPoint[] = [];
+  const rawSubValues = (
+    fields.subHistory?.arrayValue as { values?: Array<{ stringValue?: unknown }> } | undefined
+  )?.values;
+  if (Array.isArray(rawSubValues)) {
+    for (const item of rawSubValues) {
+      if (typeof item?.stringValue !== 'string' || item.stringValue.length > 400) continue;
+      const match = WIDGET_SUB_HISTORY_ENTRY_REGEX.exec(item.stringValue.trim());
+      if (!match) continue;
+      const entryMap: Record<string, number> = {};
+      if (match[2]) {
+        for (const pair of match[2].split(',')) {
+          const eqIdx = pair.indexOf('=');
+          if (eqIdx <= 0) continue;
+          const subName = pair.slice(0, eqIdx).trim();
+          const count = Number.parseInt(pair.slice(eqIdx + 1).trim(), 10);
+          if (subName in SUBJECT_COLORS && Number.isFinite(count) && count >= 0) {
+            entryMap[subName] = Math.min(999, count);
+          }
+        }
+      }
+      subHistory.push({ date: match[1], bySub: entryMap });
+    }
+  }
+  subHistory.sort((a, b) => a.date.localeCompare(b.date));
+
   const total = Math.min(9990, getInt('total'));
   const updatedRaw = fields.updatedAt?.timestampValue;
   const updatedAt =
@@ -533,8 +590,614 @@ export function decodeFirestoreFieldsToWidgetPayload(
     topSubject: getStr('topSubject'),
     topCount: Math.min(999, getInt('topCount')),
     history: boundedHistory,
+    subHistory: subHistory.slice(-30),
     updatedAt,
   };
+}
+
+function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number): { x: number; y: number } {
+  const rad = ((angleDeg - 90) * Math.PI) / 180;
+  return { x: cx + r * Math.cos(rad), y: cy + r * Math.sin(rad) };
+}
+
+function describeDonutArc(
+  cx: number,
+  cy: number,
+  outerR: number,
+  startDeg: number,
+  endDeg: number,
+): string {
+  const sweep = endDeg - startDeg;
+  const largeArc = sweep > 180 ? 1 : 0;
+  const start = polarToCartesian(cx, cy, outerR, startDeg);
+  const end = polarToCartesian(cx, cy, outerR, endDeg);
+  return `M ${start.x.toFixed(2)} ${start.y.toFixed(2)} A ${outerR.toFixed(2)} ${outerR.toFixed(2)} 0 ${largeArc} 1 ${end.x.toFixed(2)} ${end.y.toFixed(2)}`;
+}
+
+function computeNiceTicks(rawMax: number, targetIntervals = 4): { yMax: number; ticks: number[] } {
+  if (rawMax <= 0) return { yMax: 4, ticks: [0, 1, 2, 3, 4] };
+  const rawStep = rawMax / targetIntervals;
+  const candidates = [1, 2, 3, 4, 5, 6, 8, 10, 15, 20, 25, 30, 50, 100, 200, 250];
+  const step = candidates.find((c) => c >= rawStep) ?? Math.ceil(rawStep / 50) * 50;
+  const yMax = Math.ceil(rawMax / step) * step;
+  const ticks: number[] = [];
+  for (let v = 0; v <= yMax; v += step) ticks.push(v);
+  return { yMax, ticks };
+}
+
+function getLocalTodayIso(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function buildSubjectLinesBody(
+  payload: WidgetFeedPayload,
+  opts: WidgetChartOptions,
+  palette: ResolvedWidgetPalette,
+  dims: { W: number; H: number },
+  layout: {
+    padX: number;
+    topY: number;
+    isCompact: boolean;
+    isWide: boolean;
+    isTall: boolean;
+    s: number;
+    fontSans: string;
+    fontMono: string;
+    dotFill: string;
+    dateDisplay: string;
+    streamText: string;
+  },
+): string {
+  const { W, H } = dims;
+  const { padX, topY, isCompact, isWide, isTall, s, fontSans, fontMono, dotFill, dateDisplay, streamText } = layout;
+
+  const filterSub = opts.subjectFilter && opts.subjectFilter in SUBJECT_COLORS ? opts.subjectFilter : '';
+  const defaultTitle = filterSub || 'By Subject';
+  const headerTitleText = escapeXml((opts.title && opts.title.trim()) || defaultTitle);
+
+  const fsHeader = Math.round(19 * s);
+  const fsDate = Math.round((isCompact ? 17 : 18) * s);
+  const fsAxis = Math.round((isCompact ? 16 : isWide ? 15 : 17) * s);
+  const fsLegend = Math.round((isCompact ? 14 : isWide ? 14 : isTall ? 17 : 16) * Math.min(1.12, s));
+
+  const rawSubHistory = (payload.subHistory ?? [])
+    .filter((pt) => pt && pt.date)
+    .sort((a, b) => a.date.localeCompare(b.date))
+    .slice(-opts.days);
+
+  const hasCloudHistory = rawSubHistory.length > 0;
+  const series: WidgetSubHistoryPoint[] = hasCloudHistory
+    ? rawSubHistory
+    : Object.keys(payload.bySub).length > 0
+      ? [{ date: payload.date || '', bySub: { ...payload.bySub } }]
+      : [];
+
+  // Collect ordered subjects present across the window or current snapshot
+  const subjectSet = new Set<string>();
+  Object.keys(payload.bySub).forEach((name) => {
+    if (name in SUBJECT_COLORS) subjectSet.add(name);
+  });
+  series.forEach((pt) => {
+    Object.keys(pt.bySub).forEach((name) => {
+      if (name in SUBJECT_COLORS) subjectSet.add(name);
+    });
+  });
+
+  // Preserve canonical subject order from SUBJECT_COLORS
+  const canonicalOrder = Object.keys(SUBJECT_COLORS);
+  let activeSubjects = canonicalOrder.filter((sub) => subjectSet.has(sub));
+  if (filterSub) {
+    activeSubjects = [filterSub];
+  } else if (activeSubjects.length > 6) {
+    // Keep top 6 by latest count when a stream has many subjects
+    const latestMap = series[series.length - 1]?.bySub ?? payload.bySub;
+    activeSubjects = activeSubjects
+      .sort((a, b) => (latestMap[b] ?? 0) - (latestMap[a] ?? 0))
+      .slice(0, 6);
+  }
+
+  let cursorY = topY;
+  let headerSvg = '';
+  if (opts.showHeader) {
+    const headerBaseline = cursorY + fsHeader * 0.8;
+    const leftText = isCompact
+      ? headerTitleText
+      : `${headerTitleText}  ·  ${streamText}  ·  ${opts.days}d`;
+    headerSvg = `
+    <text x="${padX}" y="${headerBaseline.toFixed(1)}" font-family="${fontSans}" font-size="${fsHeader}" font-weight="700" fill="${palette.textMuted}">${leftText}</text>
+    <text x="${W - padX}" y="${headerBaseline.toFixed(1)}" text-anchor="end" font-family="${fontSans}" font-size="${fsDate}" font-weight="600" fill="${palette.textSubtle}">${escapeXml(dateDisplay)}</text>`;
+    cursorY = headerBaseline + (isCompact ? 14 : 18);
+  }
+
+  // Subject legend pills (matches screenshot's colored dash + subject name chips)
+  let legendSvg = '';
+  if (opts.showSubjects && activeSubjects.length > 0) {
+    const useShort = isCompact || isWide || activeSubjects.length >= 5;
+    const chipH = Math.round(fsLegend + 16);
+    const gapX = isCompact ? 10 : 12;
+    const gapY = isCompact ? 8 : 10;
+    const maxRowW = W - padX * 2;
+    const pillPadX = isCompact ? 10 : 12;
+
+    const items = activeSubjects.map((name) => {
+      const label = useShort ? (SUBJECT_SHORT[name] || name) : name;
+      const estW = Math.round(pillPadX * 2 + 16 + label.length * fsLegend * 0.6);
+      return { name, label, color: SUBJECT_COLORS[name] || palette.accent, w: estW };
+    });
+
+    const rows: Array<typeof items> = [];
+    let currentRow: typeof items = [];
+    let rowW = 0;
+    items.forEach((it) => {
+      const nextW = currentRow.length === 0 ? it.w : rowW + gapX + it.w;
+      if (currentRow.length > 0 && nextW > maxRowW) {
+        rows.push(currentRow);
+        currentRow = [it];
+        rowW = it.w;
+      } else {
+        currentRow.push(it);
+        rowW = nextW;
+      }
+    });
+    if (currentRow.length > 0) rows.push(currentRow);
+
+    const pillsMarkup: string[] = [];
+    rows.slice(0, isWide ? 1 : 2).forEach((row, rIdx) => {
+      let rx = padX;
+      const ry = cursorY + rIdx * (chipH + gapY);
+      row.forEach((it) => {
+        const dashY = ry + chipH / 2;
+        const textY = dashY + fsLegend * 0.34;
+        pillsMarkup.push(`
+          <g>
+            <rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${it.w}" height="${chipH}" rx="${Math.round(chipH / 2)}"
+              fill="${palette.cardBg}" fill-opacity="0.55" stroke="${palette.cardBorder}" stroke-width="1.2" />
+            <line x1="${(rx + pillPadX).toFixed(1)}" y1="${dashY.toFixed(1)}" x2="${(rx + pillPadX + 10).toFixed(1)}" y2="${dashY.toFixed(1)}"
+              stroke="${it.color}" stroke-width="3" stroke-linecap="round" />
+            <text x="${(rx + pillPadX + 16).toFixed(1)}" y="${textY.toFixed(1)}" font-family="${fontSans}" font-size="${fsLegend}" font-weight="700" fill="${palette.textPrimary}">${escapeXml(it.label)}</text>
+          </g>`);
+        rx += it.w + gapX;
+      });
+    });
+
+    const renderedRows = Math.min(rows.length, isWide ? 1 : 2);
+    legendSvg = pillsMarkup.join('');
+    cursorY += renderedRows * chipH + (renderedRows - 1) * gapY + (isWide ? 16 : 22);
+  } else {
+    cursorY += 10;
+  }
+
+  // Empty state
+  if (series.length === 0 || activeSubjects.length === 0) {
+    return `${headerSvg}${legendSvg}
+    <text x="${W / 2}" y="${((cursorY + H) * 0.5).toFixed(1)}" text-anchor="middle" font-family="${fontSans}" font-size="${Math.round(20 * s)}" font-weight="600" fill="${palette.textSubtle}">No subject history logged yet</text>`;
+  }
+
+  // Plot geometry
+  const padL = opts.showGrid ? Math.round(padX + fsAxis * 2.15 + 10) : padX;
+  const padR = padX;
+  const xLabelH = opts.showGrid ? Math.round(fsAxis + 18) : 12;
+  const footerNoteH = !hasCloudHistory ? Math.round(16 * s + 10) : 0;
+  const plotTop = cursorY + 8;
+  const plotBottom = Math.max(plotTop + 100, H - xLabelH - footerNoteH - (isCompact ? 20 : 28));
+  const plotW = Math.max(100, W - padL - padR);
+  const plotH = Math.max(90, plotBottom - plotTop);
+
+  let maxData = 0;
+  series.forEach((pt) => {
+    activeSubjects.forEach((sub) => {
+      const val = pt.bySub[sub] ?? 0;
+      if (val > maxData) maxData = val;
+    });
+  });
+
+  const { yMax, ticks } = computeNiceTicks(maxData, isWide ? 2 : isCompact ? 3 : 4);
+  const yAt = (val: number): number =>
+    plotBottom - (Math.max(0, Math.min(yMax, val)) / Math.max(1, yMax)) * plotH;
+  const xAt = (idx: number): number =>
+    series.length === 1
+      ? padL + plotW * 0.5
+      : padL + (idx / (series.length - 1)) * plotW;
+
+  // Horizontal dashed gridlines & Y ticks (exact match to screenshot)
+  let gridSvg = '';
+  let xLabelsSvg = '';
+  if (opts.showGrid) {
+    gridSvg = ticks
+      .map((val, i) => {
+        const y = yAt(val);
+        return `
+        <line x1="${padL}" y1="${y.toFixed(1)}" x2="${padL + plotW}" y2="${y.toFixed(1)}"
+          stroke="${i === 0 ? palette.axisLine : palette.grid}" stroke-width="1.35" ${i > 0 ? 'stroke-dasharray="5 6"' : ''} />
+        <text x="${padL - 12}" y="${(y + fsAxis * 0.34).toFixed(1)}" text-anchor="end"
+          font-family="${fontMono}" font-size="${fsAxis}" font-weight="600" fill="${palette.textSubtle}">${val}</text>`;
+      })
+      .join('');
+
+    const todayIso = getLocalTodayIso();
+    const maxLabels = isCompact ? 3 : isWide ? 5 : 6;
+    const labelIndices: number[] = [];
+    if (series.length <= maxLabels) {
+      for (let i = 0; i < series.length; i += 1) labelIndices.push(i);
+    } else {
+      for (let i = 0; i < maxLabels; i += 1) {
+        const idx = Math.round((i / (maxLabels - 1)) * (series.length - 1));
+        if (!labelIndices.includes(idx)) labelIndices.push(idx);
+      }
+    }
+
+    xLabelsSvg = labelIndices
+      .map((idx, pos) => {
+        const pt = series[idx];
+        if (!pt?.date) return '';
+        const text = pt.date === todayIso ? 'Today' : formatShortDate(pt.date);
+        const anchor =
+          labelIndices.length === 1
+            ? 'middle'
+            : pos === 0
+              ? 'start'
+              : pos === labelIndices.length - 1
+                ? 'end'
+                : 'middle';
+        return `<text x="${xAt(idx).toFixed(1)}" y="${(plotBottom + fsAxis + 12).toFixed(1)}" text-anchor="${anchor}"
+          font-family="${fontSans}" font-size="${fsAxis}" font-weight="600" fill="${palette.textSubtle}">${escapeXml(text)}</text>`;
+      })
+      .join('');
+  }
+
+  // Smooth monotone curve & hollow dots per subject
+  const strokeW = Math.max(2.2, Math.min(5.5, opts.strokeWidth * 0.85));
+  const dotR = Math.max(4, strokeW + 1.5);
+  const dotStep = series.length > 18 ? 2 : 1;
+
+  const linesMarkup: string[] = [];
+  const dotsMarkup: string[] = [];
+
+  // Render lowest-count lines first so top subject sits cleanly in front
+  const latestMap = series[series.length - 1]?.bySub ?? payload.bySub;
+  const drawOrder = [...activeSubjects].sort((a, b) => (latestMap[a] ?? 0) - (latestMap[b] ?? 0));
+
+  drawOrder.forEach((sub) => {
+    const color =
+      filterSub && opts.accentHex && /^[a-f0-9]{6}$/i.test(opts.accentHex)
+        ? `#${opts.accentHex}`
+        : SUBJECT_COLORS[sub] || palette.accent;
+
+    const coords = series.map((pt, idx) => ({
+      x: xAt(idx),
+      y: yAt(pt.bySub[sub] ?? 0),
+    }));
+
+    if (coords.length === 1) {
+      const p = coords[0];
+      linesMarkup.push(
+        `<line x1="${padL.toFixed(1)}" y1="${p.y.toFixed(1)}" x2="${(padL + plotW).toFixed(1)}" y2="${p.y.toFixed(1)}" stroke="${color}" stroke-width="${strokeW.toFixed(1)}" stroke-dasharray="7 6" opacity="0.65" stroke-linecap="round" />`,
+      );
+    } else {
+      const segs: string[] = [`M ${coords[0].x.toFixed(1)} ${coords[0].y.toFixed(1)}`];
+      for (let i = 1; i < coords.length; i += 1) {
+        const prev = coords[i - 1];
+        const curr = coords[i];
+        const midX = ((prev.x + curr.x) / 2).toFixed(1);
+        segs.push(
+          `C ${midX} ${prev.y.toFixed(1)}, ${midX} ${curr.y.toFixed(1)}, ${curr.x.toFixed(1)} ${curr.y.toFixed(1)}`,
+        );
+      }
+      linesMarkup.push(
+        `<path d="${segs.join(' ')}" fill="none" stroke="${color}" stroke-width="${strokeW.toFixed(1)}" stroke-linecap="round" stroke-linejoin="round" />`,
+      );
+    }
+
+    if (opts.showDots) {
+      coords.forEach((pt, idx) => {
+        const isEnd = idx === 0 || idx === coords.length - 1;
+        if (!isEnd && idx % dotStep !== 0) return;
+        const rDot = isEnd && coords.length > 1 ? dotR + 0.5 : dotR;
+        dotsMarkup.push(
+          `<circle cx="${pt.x.toFixed(1)}" cy="${pt.y.toFixed(1)}" r="${rDot.toFixed(1)}" fill="${dotFill}" stroke="${color}" stroke-width="${(strokeW * 0.72).toFixed(1)}" />`,
+        );
+      });
+    }
+  });
+
+  const syncNoteSvg = !hasCloudHistory
+    ? `<text x="${W / 2}" y="${(H - 14).toFixed(1)}" text-anchor="middle" font-family="${fontSans}" font-size="${Math.round(13 * s)}" font-weight="600" fill="${palette.textSubtle}">Tap Sync once in Recall OS to load full subject history</text>`
+    : '';
+
+  return `${headerSvg}${legendSvg}${gridSvg}${linesMarkup.join('')}${dotsMarkup.join('')}${xLabelsSvg}${syncNoteSvg}`;
+}
+
+function buildSubjectsOrRingBody(
+  payload: WidgetFeedPayload,
+  opts: WidgetChartOptions,
+  palette: ResolvedWidgetPalette,
+  dims: { W: number; H: number },
+  layout: {
+    padX: number;
+    topY: number;
+    isCompact: boolean;
+    isWide: boolean;
+    isTall: boolean;
+    s: number;
+    fontSans: string;
+    fontMono: string;
+    trendColor: string;
+    deltaLabel: string;
+    dateDisplay: string;
+    streamText: string;
+  },
+): string {
+  const { W, H } = dims;
+  const { padX, topY, isCompact, isWide, isTall, s, fontSans, fontMono, trendColor, dateDisplay, streamText } = layout;
+
+  const isRing = opts.chart === 'ring';
+  const defaultTitle = isRing ? 'Subject Share' : 'By Subject';
+  const headerTitleText = escapeXml((opts.title && opts.title.trim()) || defaultTitle);
+
+  const fsHeader = Math.round(19 * s);
+  const fsDate = Math.round((isCompact ? 17 : 18) * s);
+  const fsTotal = Math.round((isCompact ? 62 : isTall ? 78 : isWide ? 56 : 68) * s);
+  const fsUnit = Math.round((isCompact ? 17 : isWide ? 16 : 20) * s);
+  const fsMeta = Math.round((isCompact ? 15 : isWide ? 14 : 17) * s);
+  const fsDelta = Math.round((isCompact ? 16 : isWide ? 16 : 19) * s);
+  const fsAxis = Math.round((isCompact ? 15 : isWide ? 14 : 16) * s);
+
+  const rankedSubs = Object.entries(payload.bySub)
+    .map(([name, count]) => ({ name, count: Math.max(0, Math.round(count)) }))
+    .sort((a, b) => b.count - a.count);
+  const positiveSubs = rankedSubs.filter((x) => x.count > 0);
+  const activeSubs = (positiveSubs.length > 0 ? positiveSubs : rankedSubs).slice(0, isCompact ? 5 : 6);
+  const totalFromSubs = rankedSubs.reduce((acc, x) => acc + x.count, 0);
+  const denom = Math.max(totalFromSubs, payload.total, 0);
+  const topEntry = positiveSubs[0] ?? null;
+
+  let cursorY = topY;
+  let headerSvg = '';
+  if (opts.showHeader) {
+    const headerBaseline = cursorY + fsHeader * 0.8;
+    const leftText = isCompact ? headerTitleText : `${headerTitleText}  ·  ${streamText}`;
+    headerSvg = `
+    <text x="${padX}" y="${headerBaseline.toFixed(1)}" font-family="${fontSans}" font-size="${fsHeader}" font-weight="700" fill="${palette.textMuted}">${leftText}</text>
+    <text x="${W - padX}" y="${headerBaseline.toFixed(1)}" text-anchor="end" font-family="${fontSans}" font-size="${fsDate}" font-weight="600" fill="${palette.textSubtle}">${escapeXml(dateDisplay)}</text>`;
+    cursorY = headerBaseline + (isCompact ? 14 : 16);
+  }
+
+  let kpiSvg = '';
+  let contentTop = cursorY + 8;
+
+  if (!isRing || !isCompact) {
+    const totalStr = String(payload.total);
+    const kpiBaseline = cursorY + fsTotal * 0.8;
+    const totalWidthEst = totalStr.length * fsTotal * 0.6;
+    const unitX = padX + totalWidthEst + (isCompact ? 12 : 16);
+    const countLabel =
+      positiveSubs.length > 0
+        ? `${positiveSubs.length} ${positiveSubs.length === 1 ? 'subject' : 'subjects'}`
+        : 'All clear';
+
+    let rightCallout = '';
+    if (opts.showDelta && topEntry && !isCompact) {
+      const topShort = SUBJECT_SHORT[topEntry.name] || topEntry.name;
+      const topColor = SUBJECT_COLORS[topEntry.name] || trendColor;
+      const calloutText = `Top: ${topShort} (${topEntry.count})`;
+      rightCallout = `
+      <circle cx="${(W - padX - calloutText.length * fsDelta * 0.56 - 14).toFixed(1)}" cy="${(kpiBaseline - fsDelta * 0.34).toFixed(1)}" r="6" fill="${topColor}" />
+      <text x="${W - padX}" y="${(kpiBaseline - fsDelta * 0.08).toFixed(1)}" text-anchor="end" font-family="${fontSans}" font-size="${fsDelta}" font-weight="700" fill="${palette.textPrimary}">${escapeXml(calloutText)}</text>`;
+    }
+
+    kpiSvg = `
+    <text x="${padX}" y="${kpiBaseline.toFixed(1)}" font-family="${fontMono}" font-size="${fsTotal}" font-weight="700" fill="${palette.textPrimary}">${totalStr}</text>
+    ${(!isCompact || totalStr.length <= 2)
+      ? `<text x="${unitX.toFixed(1)}" y="${(kpiBaseline - fsMeta - 8).toFixed(1)}" font-family="${fontSans}" font-size="${fsUnit}" font-weight="700" fill="${palette.textMuted}">pending</text>
+         <text x="${unitX.toFixed(1)}" y="${(kpiBaseline - 2).toFixed(1)}" font-family="${fontSans}" font-size="${fsMeta}" font-weight="500" fill="${palette.textSubtle}">${escapeXml(countLabel)}</text>`
+      : ''}
+    ${rightCallout}`;
+    contentTop = kpiBaseline + (isWide ? 18 : isCompact ? 22 : 26);
+  }
+
+  const divSvg = `<line x1="${padX}" y1="${contentTop.toFixed(1)}" x2="${W - padX}" y2="${contentTop.toFixed(1)}" stroke="${palette.divider}" stroke-width="1.2" />`;
+  const bodyTop = contentTop + (isWide ? 16 : isCompact ? 18 : 22);
+  const bodyBottom = H - (isCompact ? 26 : 32);
+  const bodyH = Math.max(80, bodyBottom - bodyTop);
+
+  if (activeSubs.length === 0) {
+    return `${headerSvg}${kpiSvg}${divSvg}
+    <text x="${W / 2}" y="${(bodyTop + bodyH * 0.5).toFixed(1)}" text-anchor="middle" font-family="${fontSans}" font-size="${Math.round(20 * s)}" font-weight="600" fill="${palette.textSubtle}">No subjects logged yet</text>`;
+  }
+
+  if (isRing) {
+    const strokeThickness = isCompact ? 34 : isTall ? 48 : isWide ? 36 : 44;
+    let cx = 0;
+    let cy = 0;
+    let ringR = 0;
+    let legendX = padX;
+    let legendY = bodyTop;
+    let legendW = W - padX * 2;
+    let legendRowH = 44;
+    const legendList = activeSubs.slice(0, isCompact ? 4 : 6);
+
+    if (isCompact) {
+      ringR = Math.min(bodyH * 0.27, (W - padX * 2) * 0.27, 94);
+      cx = W / 2;
+      cy = bodyTop + ringR + strokeThickness * 0.55;
+      legendY = cy + ringR + strokeThickness * 0.7 + 14;
+      const availLegendH = Math.max(60, bodyBottom - legendY);
+      const rowsNeeded = Math.ceil(legendList.length / 2);
+      legendRowH = Math.min(44, Math.floor(availLegendH / Math.max(1, rowsNeeded)));
+    } else {
+      ringR = Math.min(bodyH * 0.43, isWide ? 96 : isTall ? 162 : 138) - strokeThickness * 0.35;
+      cx = padX + ringR + strokeThickness * 0.65 + (isWide ? 18 : 10);
+      cy = bodyTop + bodyH * 0.5;
+      legendX = cx + ringR + strokeThickness * 0.65 + (isWide ? 48 : 42);
+      legendW = Math.max(180, W - padX - legendX);
+      const maxRowH = isWide ? 42 : isTall ? 68 : 54;
+      legendRowH = Math.min(maxRowH, Math.floor(bodyH / Math.max(1, legendList.length)));
+      legendY = bodyTop + (bodyH - legendRowH * legendList.length) * 0.5;
+    }
+
+    let arcsSvg = `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${ringR.toFixed(1)}" fill="none" stroke="${palette.track}" stroke-width="${strokeThickness}" />`;
+    if (denom > 0 && positiveSubs.length > 0) {
+      const gapDeg = positiveSubs.length === 1 ? 0 : Math.min(3.5, 18 / positiveSubs.length);
+      let angleCursor = 0;
+      const segments: string[] = [];
+      const segList = positiveSubs.slice(0, 6);
+      const segTotal = segList.reduce((acc, x) => acc + x.count, 0);
+      segList.forEach((sub, idx) => {
+        const share = sub.count / Math.max(segTotal, 1);
+        const rawSweep = share * 360;
+        const startDeg = angleCursor + gapDeg / 2;
+        const endDeg = angleCursor + rawSweep - gapDeg / 2;
+        angleCursor += rawSweep;
+        if (endDeg - startDeg <= 0.4) return;
+        const color = SUBJECT_COLORS[sub.name] || palette.accent;
+        if (segList.length === 1 && share >= 0.999) {
+          segments.push(`<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${ringR.toFixed(1)}" fill="none" stroke="${color}" stroke-width="${strokeThickness}" />`);
+        } else {
+          segments.push(
+            `<path d="${describeDonutArc(cx, cy, ringR, startDeg, endDeg)}" fill="none" stroke="${color}" stroke-width="${strokeThickness}" stroke-linecap="butt" data-idx="${idx}" />`,
+          );
+        }
+      });
+      arcsSvg += segments.join('');
+    }
+
+    const fsCenterVal = Math.round((isCompact ? 42 : isWide ? 40 : isTall ? 58 : 48) * Math.min(1.18, s));
+    const fsCenterLbl = Math.round((isCompact ? 13 : 14) * Math.min(1.18, s));
+    const centerSvg = `
+      <text x="${cx.toFixed(1)}" y="${(cy + fsCenterVal * 0.14).toFixed(1)}" text-anchor="middle" font-family="${fontMono}" font-size="${fsCenterVal}" font-weight="700" fill="${palette.textPrimary}">${payload.total}</text>
+      <text x="${cx.toFixed(1)}" y="${(cy + fsCenterVal * 0.14 + fsCenterLbl + 10).toFixed(1)}" text-anchor="middle" font-family="${fontSans}" font-size="${fsCenterLbl}" font-weight="600" fill="${palette.textSubtle}">${payload.total === 0 ? 'All clear' : 'pending'}</text>`;
+
+    let legendSvg = '';
+    if (isCompact) {
+      const colGap = 18;
+      const colW = (legendW - colGap) / 2;
+      const fsLeg = Math.round(15 * Math.min(1.15, s));
+      legendSvg = legendList
+        .map((sub, idx) => {
+          const col = idx % 2;
+          const row = Math.floor(idx / 2);
+          const lx = legendX + col * (colW + colGap);
+          const ly = legendY + row * legendRowH + legendRowH * 0.52;
+          const color = SUBJECT_COLORS[sub.name] || palette.accent;
+          const name = escapeXml(SUBJECT_SHORT[sub.name] || sub.name.slice(0, 7));
+          const pct = denom > 0 ? `${Math.round((sub.count / denom) * 100)}%` : '0%';
+          return `
+            <circle cx="${(lx + 6).toFixed(1)}" cy="${(ly - fsLeg * 0.32).toFixed(1)}" r="5.5" fill="${color}" />
+            <text x="${(lx + 19).toFixed(1)}" y="${ly.toFixed(1)}" font-family="${fontSans}" font-size="${fsLeg}" font-weight="700" fill="${palette.textMuted}">${name}</text>
+            <text x="${(lx + colW).toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="${fsLeg}" font-weight="700" fill="${palette.textPrimary}">${sub.count}${opts.showSubjects ? ` · ${pct}` : ''}</text>`;
+        })
+        .join('');
+    } else {
+      const fsLeg = Math.round((isWide ? 16 : isTall ? 20 : 18) * Math.min(1.15, s));
+      const fsVal = Math.round((isWide ? 16 : isTall ? 21 : 18) * Math.min(1.15, s));
+      legendSvg = legendList
+        .map((sub, idx) => {
+          const ly = legendY + idx * legendRowH + legendRowH * 0.62;
+          const color = SUBJECT_COLORS[sub.name] || palette.accent;
+          const rawLabel = isWide ? (SUBJECT_SHORT[sub.name] || sub.name) : sub.name;
+          const name = escapeXml(rawLabel.length > 16 ? `${rawLabel.slice(0, 15)}…` : rawLabel);
+          const pct = denom > 0 ? Math.round((sub.count / denom) * 100) : 0;
+          const valueStr = opts.showSubjects ? `${sub.count}  (${pct}%)` : `${sub.count}`;
+          return `
+            <circle cx="${(legendX + 7).toFixed(1)}" cy="${(ly - fsLeg * 0.33).toFixed(1)}" r="6.5" fill="${color}" />
+            <text x="${(legendX + 24).toFixed(1)}" y="${ly.toFixed(1)}" font-family="${fontSans}" font-size="${fsLeg}" font-weight="700" fill="${palette.textMuted}">${name}</text>
+            <text x="${(legendX + legendW).toFixed(1)}" y="${ly.toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="${fsVal}" font-weight="700" fill="${palette.textPrimary}">${valueStr}</text>`;
+        })
+        .join('');
+    }
+
+    return `${headerSvg}${kpiSvg}${divSvg}${arcsSvg}${centerSvg}${legendSvg}`;
+  }
+
+  // Dedicated "By Subject" Horizontal Bar Chart
+  const maxVal = computeNiceMax(Math.max(...activeSubs.map((x) => x.count), 1));
+  const midVal = Math.round(maxVal / 2);
+
+  if (isWide) {
+    // Crisp 2-column grid of horizontal bars on 4×2 wide strip
+    const colGap = 36;
+    const colW = (W - padX * 2 - colGap) / 2;
+    const rowsPerCol = Math.ceil(activeSubs.length / 2);
+    const rowH = Math.floor(bodyH / Math.max(1, rowsPerCol));
+    const fsName = Math.round(16 * Math.min(1.16, s));
+    const fsVal = Math.round(16 * Math.min(1.16, s));
+    const barH = 12;
+
+    const cells = activeSubs.map((sub, idx) => {
+      const col = idx % 2;
+      const row = Math.floor(idx / 2);
+      const cx = padX + col * (colW + colGap);
+      const cy = bodyTop + row * rowH + rowH * 0.34;
+      const color = SUBJECT_COLORS[sub.name] || palette.accent;
+      const label = escapeXml(SUBJECT_SHORT[sub.name] || sub.name.slice(0, 10));
+      const pct = denom > 0 ? Math.round((sub.count / denom) * 100) : 0;
+      const valText = opts.showSubjects ? `${sub.count} · ${pct}%` : `${sub.count}`;
+      const ratio = sub.count > 0 ? Math.max(sub.count / maxVal, 0.04) : 0;
+      return `
+        <g>
+          <circle cx="${(cx + 5).toFixed(1)}" cy="${(cy - fsName * 0.34).toFixed(1)}" r="4.8" fill="${color}" />
+          <text x="${(cx + 16).toFixed(1)}" y="${cy.toFixed(1)}" font-family="${fontSans}" font-size="${fsName}" font-weight="700" fill="${palette.textMuted}">${label}</text>
+          <text x="${(cx + colW).toFixed(1)}" y="${cy.toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="${fsVal}" font-weight="700" fill="${palette.textPrimary}">${valText}</text>
+          <rect x="${cx.toFixed(1)}" y="${(cy + 10).toFixed(1)}" width="${colW.toFixed(1)}" height="${barH}" rx="${barH / 2}" fill="${palette.track}" />
+          ${ratio > 0 ? `<rect x="${cx.toFixed(1)}" y="${(cy + 10).toFixed(1)}" width="${(ratio * colW).toFixed(1)}" height="${barH}" rx="${barH / 2}" fill="${color}" />` : ''}
+        </g>`;
+    });
+    return `${headerSvg}${kpiSvg}${divSvg}${cells.join('')}`;
+  }
+
+  // Full vertical bar list with optional dashed grid lines (4×3, 4×4, 2×2)
+  const axisSpaceH = opts.showGrid ? Math.round(fsAxis + 16) : 6;
+  const chartBottom = bodyBottom - axisSpaceH;
+  const chartH = Math.max(80, chartBottom - bodyTop);
+  const labelW = isCompact ? 86 : 168;
+  const valW = opts.showSubjects ? (isCompact ? 62 : 112) : (isCompact ? 42 : 56);
+  const barX = padX + labelW;
+  const barW = Math.max(100, W - padX - barX - valW);
+  const rowH = Math.floor(chartH / activeSubs.length);
+  const barH = Math.max(14, Math.min(isTall ? 30 : 24, Math.floor(rowH * 0.42)));
+  const fsName = Math.round((isCompact ? 16 : isTall ? 20 : 18) * Math.min(1.16, s));
+  const fsVal = Math.round((isCompact ? 16 : isTall ? 21 : 19) * Math.min(1.16, s));
+
+  let gridSvg = '';
+  if (opts.showGrid) {
+    const ticks = isCompact ? [0, maxVal] : [0, midVal, maxVal];
+    gridSvg = ticks
+      .map((val, i) => {
+        const x = barX + (val / maxVal) * barW;
+        const anchor = i === 0 ? 'start' : i === ticks.length - 1 ? 'end' : 'middle';
+        return `
+          <line x1="${x.toFixed(1)}" y1="${bodyTop.toFixed(1)}" x2="${x.toFixed(1)}" y2="${chartBottom.toFixed(1)}"
+            stroke="${i === 0 ? palette.axisLine : palette.grid}" stroke-width="1.2" ${i > 0 ? 'stroke-dasharray="5 6"' : ''} />
+          <text x="${x.toFixed(1)}" y="${(chartBottom + fsAxis + 10).toFixed(1)}" text-anchor="${anchor}"
+            font-family="${fontMono}" font-size="${fsAxis}" font-weight="600" fill="${palette.textSubtle}">${val}</text>`;
+      })
+      .join('');
+  }
+
+  const rows = activeSubs.map((sub, idx) => {
+    const centerY = bodyTop + idx * rowH + rowH * 0.5;
+    const color = SUBJECT_COLORS[sub.name] || palette.accent;
+    const rawName = isCompact ? (SUBJECT_SHORT[sub.name] || sub.name) : sub.name;
+    const maxChars = isCompact ? 8 : 15;
+    const label = escapeXml(rawName.length > maxChars ? `${rawName.slice(0, maxChars - 1)}…` : rawName);
+    const ratio = sub.count > 0 ? Math.max(sub.count / maxVal, 0.03) : 0;
+    const pct = denom > 0 ? Math.round((sub.count / denom) * 100) : 0;
+    const valText = opts.showSubjects ? (isCompact ? `${sub.count}` : `${sub.count}  ${pct}%`) : `${sub.count}`;
+    return `
+      <g>
+        <circle cx="${(padX + 6).toFixed(1)}" cy="${centerY.toFixed(1)}" r="${isCompact ? 5 : 5.5}" fill="${color}" />
+        <text x="${(padX + 20).toFixed(1)}" y="${(centerY + fsName * 0.34).toFixed(1)}" font-family="${fontSans}" font-size="${fsName}" font-weight="700" fill="${palette.textMuted}">${label}</text>
+        <rect x="${barX.toFixed(1)}" y="${(centerY - barH / 2).toFixed(1)}" width="${barW.toFixed(1)}" height="${barH}" rx="${(barH / 2).toFixed(1)}" fill="${palette.track}" />
+        ${ratio > 0 ? `<rect x="${barX.toFixed(1)}" y="${(centerY - barH / 2).toFixed(1)}" width="${(ratio * barW).toFixed(1)}" height="${barH}" rx="${(barH / 2).toFixed(1)}" fill="${color}" />` : ''}
+        <text x="${W - padX}" y="${(centerY + fsVal * 0.34).toFixed(1)}" text-anchor="end" font-family="${fontMono}" font-size="${fsVal}" font-weight="700" fill="${palette.textPrimary}">${valText}</text>
+      </g>`;
+  });
+
+  return `${headerSvg}${kpiSvg}${divSvg}${gridSvg}${rows.join('')}`;
 }
 
 export function buildBacklogWidgetSvg(
@@ -596,6 +1259,69 @@ export function buildBacklogWidgetSvg(
 
   const padX = isCompact ? 34 : 42;
   const topY = isCompact ? 36 : 42;
+  const r = Math.max(0, Math.min(44, opts.radius));
+  const borderRect = opts.showBorder && bgAlpha > 0
+    ? `<rect x="0.9" y="0.9" width="${W - 1.8}" height="${H - 1.8}" rx="${Math.max(0, r - 0.8).toFixed(1)}" fill="none" stroke="${palette.cardBorder}" stroke-width="1.8" />`
+    : opts.showBorder
+      ? `<rect x="0.9" y="0.9" width="${W - 1.8}" height="${H - 1.8}" rx="${Math.max(0, r - 0.8).toFixed(1)}" fill="none" stroke="${palette.cardBorder}" stroke-opacity="0.45" stroke-width="1.5" />`
+      : '';
+
+  if (opts.chart === 'subjects') {
+    const inner = buildSubjectLinesBody(payload, opts, palette, { W, H }, {
+      padX,
+      topY,
+      isCompact,
+      isWide,
+      isTall,
+      s,
+      fontSans,
+      fontMono,
+      dotFill,
+      dateDisplay,
+      streamText,
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${OUT_H}" viewBox="0 0 ${W} ${H}">
+  <defs>
+    <clipPath id="cardClip">
+      <rect x="0" y="0" width="${W}" height="${H}" rx="${r}" ry="${r}" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#cardClip)">
+    ${bgAlpha > 0 ? `<rect x="0" y="0" width="${W}" height="${H}" rx="${r}" fill="${palette.cardBg}" fill-opacity="${bgAlpha.toFixed(2)}" />` : ''}
+    ${inner}
+  </g>
+  ${borderRect}
+</svg>`;
+  }
+
+  if (opts.chart === 'bars' || opts.chart === 'ring') {
+    const inner = buildSubjectsOrRingBody(payload, opts, palette, { W, H }, {
+      padX,
+      topY,
+      isCompact,
+      isWide,
+      isTall,
+      s,
+      fontSans,
+      fontMono,
+      trendColor,
+      deltaLabel,
+      dateDisplay,
+      streamText,
+    });
+    return `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${OUT_H}" viewBox="0 0 ${W} ${H}">
+  <defs>
+    <clipPath id="cardClip">
+      <rect x="0" y="0" width="${W}" height="${H}" rx="${r}" ry="${r}" />
+    </clipPath>
+  </defs>
+  <g clip-path="url(#cardClip)">
+    ${bgAlpha > 0 ? `<rect x="0" y="0" width="${W}" height="${H}" rx="${r}" fill="${palette.cardBg}" fill-opacity="${bgAlpha.toFixed(2)}" />` : ''}
+    ${inner}
+  </g>
+  ${borderRect}
+</svg>`;
+  }
 
   // Scaled, bold, phone-readable typography sizes
   const fsHeader = Math.round((isCompact ? 19 : 19) * s);
@@ -907,13 +1633,6 @@ export function buildBacklogWidgetSvg(
       }
     }
   }
-
-  const r = Math.max(0, Math.min(44, opts.radius));
-  const borderRect = opts.showBorder && bgAlpha > 0
-    ? `<rect x="0.9" y="0.9" width="${W - 1.8}" height="${H - 1.8}" rx="${Math.max(0, r - 0.8).toFixed(1)}" fill="none" stroke="${palette.cardBorder}" stroke-width="1.8" />`
-    : opts.showBorder
-      ? `<rect x="0.9" y="0.9" width="${W - 1.8}" height="${H - 1.8}" rx="${Math.max(0, r - 0.8).toFixed(1)}" fill="none" stroke="${palette.cardBorder}" stroke-opacity="0.45" stroke-width="1.5" />`
-      : '';
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${OUT_W}" height="${OUT_H}" viewBox="0 0 ${W} ${H}">
   <defs>

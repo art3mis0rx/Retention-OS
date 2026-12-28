@@ -2422,6 +2422,8 @@ export function buildWidgetFeedSnapshot(state: AppState): {
   topCount: number;
   history: Array<{ date: string; total: number }>;
   historyRaw: string[];
+  subHistory: Array<{ date: string; bySub: Partial<Record<Subject, number>> }>;
+  subHistoryRaw: string[];
 } {
   const sorted = [...state.bl]
     .filter((entry) => DATE_REGEX.test(entry.date))
@@ -2467,6 +2469,31 @@ export function buildWidgetFeedSnapshot(state: AppState): {
   }));
   const historyRaw = history.map((h) => `${h.date}:${h.total}`);
 
+  const subHistory: Array<{ date: string; bySub: Partial<Record<Subject, number>> }> = [];
+  const subHistoryRaw: string[] = [];
+  recent.forEach((entry) => {
+    const cleanMap: Partial<Record<Subject, number>> = {};
+    const pairs: string[] = [];
+    const entrySubs = entry.bySub ?? {};
+    streamSubjects.forEach((sub) => {
+      const val = clampInt(entrySubs[sub] ?? 0, 0, 999, 0);
+      cleanMap[sub] = val;
+      pairs.push(`${sub}=${val}`);
+    });
+    Object.entries(entrySubs).forEach(([subKey, rawVal]) => {
+      if (ALL_SUBJECTS.includes(subKey as Subject) && !(subKey in cleanMap)) {
+        const val = clampInt(rawVal, 0, 999, 0);
+        if (val > 0) {
+          cleanMap[subKey as Subject] = val;
+          pairs.push(`${subKey}=${val}`);
+        }
+      }
+    });
+    const encoded = `${entry.date}|${pairs.join(',')}`.slice(0, 400);
+    subHistory.push({ date: entry.date, bySub: cleanMap });
+    subHistoryRaw.push(encoded);
+  });
+
   return {
     total,
     date,
@@ -2476,8 +2503,12 @@ export function buildWidgetFeedSnapshot(state: AppState): {
     topCount: clampInt(topCount, 0, 999, 0),
     history,
     historyRaw,
+    subHistory,
+    subHistoryRaw,
   };
 }
+
+const WIDGET_SUB_HISTORY_ENTRY_REGEX = /^(\d{4}-\d{2}-\d{2})\|(.*)$/;
 
 function parseWidgetHistory(raw: unknown): Array<{ date: string; total: number }> {
   if (!Array.isArray(raw)) return [];
@@ -2490,6 +2521,32 @@ function parseWidgetHistory(raw: unknown): Array<{ date: string; total: number }
       date: match[1],
       total: clampInt(match[2], 0, 9990, 0),
     });
+  }
+  return parsed.sort((a, b) => a.date.localeCompare(b.date)).slice(-30);
+}
+
+function parseWidgetSubHistory(
+  raw: unknown,
+): Array<{ date: string; bySub: Partial<Record<Subject, number>> }> {
+  if (!Array.isArray(raw)) return [];
+  const parsed: Array<{ date: string; bySub: Partial<Record<Subject, number>> }> = [];
+  for (const item of raw) {
+    if (typeof item !== 'string' || item.length > 400) continue;
+    const match = WIDGET_SUB_HISTORY_ENTRY_REGEX.exec(item.trim());
+    if (!match) continue;
+    const bySub: Partial<Record<Subject, number>> = {};
+    if (match[2]) {
+      for (const pair of match[2].split(',')) {
+        const eqIdx = pair.indexOf('=');
+        if (eqIdx <= 0) continue;
+        const subName = pair.slice(0, eqIdx).trim();
+        const valStr = pair.slice(eqIdx + 1).trim();
+        if (ALL_SUBJECTS.includes(subName as Subject)) {
+          bySub[subName as Subject] = clampInt(valStr, 0, 999, 0);
+        }
+      }
+    }
+    parsed.push({ date: match[1], bySub });
   }
   return parsed.sort((a, b) => a.date.localeCompare(b.date)).slice(-30);
 }
@@ -2521,6 +2578,7 @@ function parseWidgetFeedDoc(
     topSubject,
     topCount: clampInt(data.topCount, 0, 999, 0),
     history: parseWidgetHistory(data.history),
+    subHistory: parseWidgetSubHistory(data.subHistory),
     createdAtMs: parseTimestampMs(data.createdAt),
     updatedAtMs: parseTimestampMs(data.updatedAt),
   };
@@ -2566,6 +2624,7 @@ export async function createWidgetFeedInCloud(
       topSubject: snapshot.topSubject,
       topCount: snapshot.topCount,
       history: snapshot.historyRaw,
+      subHistory: snapshot.subHistoryRaw,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
@@ -2580,6 +2639,7 @@ export async function createWidgetFeedInCloud(
       topSubject: snapshot.topSubject,
       topCount: snapshot.topCount,
       history: snapshot.history,
+      subHistory: snapshot.subHistory,
       createdAtMs: now,
       updatedAtMs: now,
     };
@@ -2605,6 +2665,7 @@ export async function syncWidgetFeedInCloud(
       topSubject: snapshot.topSubject,
       topCount: snapshot.topCount,
       history: snapshot.historyRaw,
+      subHistory: snapshot.subHistoryRaw,
       updatedAt: serverTimestamp(),
     });
     return {
@@ -2617,6 +2678,7 @@ export async function syncWidgetFeedInCloud(
       topSubject: snapshot.topSubject,
       topCount: snapshot.topCount,
       history: snapshot.history,
+      subHistory: snapshot.subHistory,
       createdAtMs: null,
       updatedAtMs: Date.now(),
     };

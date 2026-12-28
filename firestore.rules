@@ -467,6 +467,7 @@ service cloud.firestore {
         'topSubject',
         'topCount',
         'history',
+        'subHistory',
         'createdAt',
         'updatedAt'
       ])
@@ -484,6 +485,15 @@ service cloud.firestore {
           data.history[0] is string
           && data.history[0].size() >= 12
           && data.history[0].size() <= 20
+        ))
+      ))
+      && (!('subHistory' in data) || (
+        data.subHistory is list
+        && data.subHistory.size() <= 30
+        && (data.subHistory.size() == 0 || (
+          data.subHistory[0] is string
+          && data.subHistory[0].size() >= 11
+          && data.subHistory[0].size() <= 400
         ))
       ))
       && data.createdAt is timestamp
@@ -1059,6 +1069,7 @@ service cloud.firestore {
           'topSubject',
           'topCount',
           'history',
+          'subHistory',
           'updatedAt'
         ]);
 

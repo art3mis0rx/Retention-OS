@@ -80,7 +80,6 @@
 }
 
 .liquid-glass {
-  position: relative;
   border-radius: var(--glass-radius);
   background: var(--glass-bg);
   backdrop-filter: var(--glass-backdrop);
@@ -92,6 +91,10 @@
     0 14px 40px -7px rgba(15, 23, 42, 0.22);
 }
 
+.liquid-glass:not(.sticky):not(.fixed):not(.absolute) {
+  position: relative;
+}
+
 .dark .liquid-glass {
   box-shadow:
     inset 0 1px 1px rgba(255, 255, 255, 0.14),
@@ -101,7 +104,6 @@
 
 /* Elevated Diamond glass for modals, slide-out drawers, and floating tooltips */
 .liquid-glass-strong {
-  position: relative;
   border-radius: var(--glass-radius);
   background: rgba(255, 255, 255, 0.80);
   backdrop-filter: url(#vitra-refraction) blur(10px) saturate(142%);
@@ -111,6 +113,10 @@
     inset 0 1px 1px rgba(255, 255, 255, 0.65),
     inset 0 -1px 2px rgba(15, 23, 42, 0.10),
     0 20px 48px -10px rgba(15, 23, 42, 0.28);
+}
+
+.liquid-glass-strong:not(.sticky):not(.fixed):not(.absolute) {
+  position: relative;
 }
 
 .dark .liquid-glass-strong {

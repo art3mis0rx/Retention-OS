@@ -33,6 +33,7 @@ import {
 } from '../utils/scheduler';
 import {
   DEFAULT_WIDGET_OPTIONS,
+  SUBJECT_COLORS,
   buildBacklogWidgetSvg,
   serializeWidgetQueryParams,
   type WidgetChartDays,
@@ -40,8 +41,11 @@ import {
   type WidgetChartSeed,
   type WidgetChartSize,
   type WidgetChartStyle,
+  type WidgetChartView,
+  type WidgetSubHistoryPoint,
   type WidgetTextScale,
 } from '../utils/widgetChart';
+import { getSubjectsForStream } from '../utils/streams';
 
 interface BacklogWidgetFeedCardProps {
   googleUser: User | null;
@@ -61,11 +65,13 @@ interface StoredCustomizerState {
   size: WidgetChartSize;
   textScale: WidgetTextScale;
   days: WidgetChartDays;
+  chart: WidgetChartView;
   bgOpacity: number;
   radius: number;
   strokeWidth: number;
   accentHex: string;
   title: string;
+  subjectFilter: string;
   showHeader: boolean;
   showDelta: boolean;
   showGrid: boolean;
@@ -88,6 +94,13 @@ const SCALE_OPTIONS: Array<{ id: WidgetTextScale; label: string }> = [
 ];
 
 const DAY_OPTIONS: WidgetChartDays[] = [7, 14, 30];
+
+const CHART_OPTIONS: Array<{ id: WidgetChartView; label: string }> = [
+  { id: 'trend', label: 'Trend' },
+  { id: 'subjects', label: 'By subject' },
+  { id: 'bars', label: 'Bars' },
+  { id: 'ring', label: 'Ring' },
+];
 
 const ACCENT_SWATCHES: Array<{ hex: string; label: string }> = [
   { hex: '6366f1', label: 'Indigo' },
@@ -119,11 +132,13 @@ function createDefaultCustomizer(state: AppState): StoredCustomizerState {
     size: DEFAULT_WIDGET_OPTIONS.size,
     textScale: DEFAULT_WIDGET_OPTIONS.textScale,
     days: DEFAULT_WIDGET_OPTIONS.days,
+    chart: DEFAULT_WIDGET_OPTIONS.chart,
     bgOpacity: DEFAULT_WIDGET_OPTIONS.bgOpacity,
     radius: DEFAULT_WIDGET_OPTIONS.radius,
     strokeWidth: DEFAULT_WIDGET_OPTIONS.strokeWidth,
     accentHex: '',
     title: '',
+    subjectFilter: '',
     showHeader: DEFAULT_WIDGET_OPTIONS.showHeader,
     showDelta: DEFAULT_WIDGET_OPTIONS.showDelta,
     showGrid: DEFAULT_WIDGET_OPTIONS.showGrid,
@@ -149,9 +164,11 @@ function loadCustomizer(state: AppState): StoredCustomizerState {
     const validSizes: WidgetChartSize[] = ['4x3', '4x2', '4x4', '2x2'];
     const validScales: WidgetTextScale[] = ['normal', 'large', 'xl'];
     const validDays: WidgetChartDays[] = [7, 14, 30];
+    const validCharts: WidgetChartView[] = ['trend', 'subjects', 'bars', 'ring'];
     const validStyles = UI_THEME_DEFINITIONS.map((t) => t.id) as WidgetChartStyle[];
     const validSeeds = MATERIAL_YOU_PALETTES.map((p) => p.id) as WidgetChartSeed[];
     const accentRaw = typeof parsed.accentHex === 'string' ? parsed.accentHex.replace(/^#/, '').trim() : '';
+    const subFilterRaw = typeof parsed.subjectFilter === 'string' ? parsed.subjectFilter.trim() : '';
 
     return {
       matchAppTheme: typeof parsed.matchAppTheme === 'boolean' ? parsed.matchAppTheme : fallback.matchAppTheme,
@@ -171,11 +188,15 @@ function loadCustomizer(state: AppState): StoredCustomizerState {
       days: validDays.includes(parsed.days as WidgetChartDays)
         ? (parsed.days as WidgetChartDays)
         : fallback.days,
+      chart: validCharts.includes(parsed.chart as WidgetChartView)
+        ? (parsed.chart as WidgetChartView)
+        : fallback.chart,
       bgOpacity: clampInt(parsed.bgOpacity, 0, 100, fallback.bgOpacity),
       radius: clampInt(parsed.radius, 0, 44, fallback.radius),
       strokeWidth: clampInt(parsed.strokeWidth, 2, 6, fallback.strokeWidth),
       accentHex: /^[a-f0-9]{6}$/i.test(accentRaw) ? accentRaw.toLowerCase() : '',
       title: typeof parsed.title === 'string' ? parsed.title.slice(0, 32) : '',
+      subjectFilter: subFilterRaw && subFilterRaw in SUBJECT_COLORS ? subFilterRaw : '',
       showHeader: typeof parsed.showHeader === 'boolean' ? parsed.showHeader : fallback.showHeader,
       showDelta: typeof parsed.showDelta === 'boolean' ? parsed.showDelta : fallback.showDelta,
       showGrid: typeof parsed.showGrid === 'boolean' ? parsed.showGrid : fallback.showGrid,
@@ -248,11 +269,13 @@ export function BacklogWidgetFeedCard({
       size: customizer.size,
       textScale: customizer.textScale,
       days: customizer.days,
+      chart: customizer.chart,
       bgOpacity: customizer.bgOpacity,
       radius: customizer.radius,
       strokeWidth: customizer.strokeWidth,
       accentHex: customizer.accentHex,
       title: customizer.title,
+      subjectFilter: customizer.subjectFilter,
       showHeader: customizer.showHeader,
       showDelta: customizer.showDelta,
       showGrid: customizer.showGrid,
@@ -306,11 +329,46 @@ export function BacklogWidgetFeedCard({
     ? `${origin}/api/widget/backlog/${maskToken(feed.token)}/chart.png?${queryStr}`
     : '';
 
+  const streamSubjects = useMemo(
+    () => getSubjectsForStream(state.prefs.stream),
+    [state.prefs.stream],
+  );
+
+  const localSubHistory = useMemo<WidgetSubHistoryPoint[]>(() => {
+    const sorted = [...state.bl]
+      .filter((entry) => /^\d{4}-\d{2}-\d{2}$/.test(entry.date))
+      .sort((a, b) => a.date.localeCompare(b.date))
+      .slice(-30);
+    return sorted.map((entry) => {
+      const map: Record<string, number> = {};
+      streamSubjects.forEach((sub) => {
+        map[sub] = Math.max(0, Math.round(entry.bySub?.[sub] ?? 0));
+      });
+      if (entry.bySub) {
+        Object.entries(entry.bySub).forEach(([k, v]) => {
+          if (k in SUBJECT_COLORS && !(k in map) && typeof v === 'number' && v > 0) {
+            map[k] = Math.max(0, Math.round(v));
+          }
+        });
+      }
+      return { date: entry.date, bySub: map };
+    });
+  }, [state.bl, streamSubjects]);
+
+  const hasCloudSubHistory = (feed?.subHistory?.length ?? 0) > 0;
+
   const previewSrc = useMemo(() => {
     if (!feed) return '';
     const bySub: Record<string, number> = {};
     Object.entries(feed.bySub).forEach(([k, v]) => {
       if (typeof v === 'number') bySub[k] = v;
+    });
+    const cloudSubHist: WidgetSubHistoryPoint[] = (feed.subHistory ?? []).map((pt) => {
+      const clean: Record<string, number> = {};
+      Object.entries(pt.bySub).forEach(([k, v]) => {
+        if (typeof v === 'number') clean[k] = v;
+      });
+      return { date: pt.date, bySub: clean };
     });
     const svg = buildBacklogWidgetSvg(
       {
@@ -322,12 +380,13 @@ export function BacklogWidgetFeedCard({
         topSubject: feed.topSubject,
         topCount: feed.topCount,
         history: feed.history ?? [],
+        subHistory: cloudSubHist.length > 0 ? cloudSubHist : localSubHistory,
         updatedAt: new Date(feed.updatedAtMs ?? Date.now()).toISOString(),
       },
       effectiveOpts,
     );
     return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-  }, [feed, effectiveOpts]);
+  }, [feed, effectiveOpts, localSubHistory]);
 
   useEffect(() => {
     if (!feed || isPreviewHost || !chartPngUrl) {
@@ -382,14 +441,35 @@ export function BacklogWidgetFeedCard({
     }
   };
 
-  const handlePreset = (preset: 'large-4x3' | 'minimal' | 'compact' | 'reset') => {
+  const handlePreset = (preset: 'large-4x3' | 'subjects' | 'minimal' | 'compact' | 'reset') => {
     if (preset === 'reset') {
       setCustomizer(createDefaultCustomizer(state));
       onToast('Widget reset to default 4×3 Large');
       return;
     }
+    if (preset === 'subjects') {
+      updateCustomizer({
+        chart: 'subjects',
+        subjectFilter: '',
+        size: '4x3',
+        days: 30,
+        textScale: 'large',
+        bgOpacity: 100,
+        radius: 26,
+        strokeWidth: 4,
+        showHeader: true,
+        showDelta: true,
+        showGrid: true,
+        showDots: true,
+        showSubjects: true,
+        showBorder: true,
+      });
+      onToast('Applied By subject preset');
+      return;
+    }
     if (preset === 'large-4x3') {
       updateCustomizer({
+        chart: 'trend',
         size: '4x3',
         textScale: 'large',
         days: 30,
@@ -408,6 +488,7 @@ export function BacklogWidgetFeedCard({
     }
     if (preset === 'minimal') {
       updateCustomizer({
+        chart: 'trend',
         size: '4x3',
         textScale: 'xl',
         bgOpacity: 0,
@@ -424,6 +505,7 @@ export function BacklogWidgetFeedCard({
     }
     if (preset === 'compact') {
       updateCustomizer({
+        chart: 'trend',
         size: '2x2',
         textScale: 'large',
         days: 14,
@@ -584,8 +666,11 @@ export function BacklogWidgetFeedCard({
                   Live preview · {customizer.size.replace('x', '×')}
                 </span>
                 <p className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 truncate">
-                  {activeThemeLabel} · {effectiveOpts.theme === 'dark' ? 'Dark' : 'Light'} ·{' '}
-                  {customizer.textScale.toUpperCase()} text · {customizer.days}d
+                  {CHART_OPTIONS.find((c) => c.id === customizer.chart)?.label ?? 'Trend'}
+                  {customizer.chart === 'subjects' && customizer.subjectFilter ? ` (${customizer.subjectFilter})` : ''} · {activeThemeLabel} ·{' '}
+                  {effectiveOpts.theme === 'dark' ? 'Dark' : 'Light'} ·{' '}
+                  {customizer.textScale.toUpperCase()} text
+                  {customizer.chart === 'trend' || customizer.chart === 'subjects' ? ` · ${customizer.days}d` : ''}
                 </p>
               </div>
               <button
@@ -610,6 +695,68 @@ export function BacklogWidgetFeedCard({
 
             {/* Always-visible quick customization strip */}
             <div className="rounded-2xl liquid-glass-inset p-3.5 space-y-3">
+              {/* Chart view selector */}
+              <div className="space-y-1.5">
+                <span className="block text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Chart view
+                </span>
+                <div className="grid grid-cols-4 gap-1 rounded-xl bg-slate-900/5 dark:bg-white/5 p-0.5">
+                  {CHART_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateCustomizer({ chart: opt.id })}
+                      className={`min-h-[34px] rounded-lg text-[11px] font-bold transition-colors cursor-pointer ${
+                        customizer.chart === opt.id
+                          ? 'ui-btn-primary'
+                          : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/10'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Subject filter strip for multi-line "By subject" chart */}
+              {customizer.chart === 'subjects' && (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-active={!customizer.subjectFilter}
+                      onClick={() => updateCustomizer({ subjectFilter: '' })}
+                      className="min-h-[30px] px-2.5 py-0.5 text-[11px] ui-chip whitespace-nowrap cursor-pointer"
+                    >
+                      All subjects
+                    </button>
+                    {streamSubjects.map((sub) => {
+                      const active = customizer.subjectFilter === sub;
+                      return (
+                        <button
+                          key={sub}
+                          type="button"
+                          data-active={active}
+                          onClick={() => updateCustomizer({ subjectFilter: active ? '' : sub })}
+                          className="min-h-[30px] inline-flex items-center gap-1.5 px-2.5 py-0.5 text-[11px] ui-chip whitespace-nowrap cursor-pointer"
+                        >
+                          <span
+                            className="w-2.5 h-0.5 rounded-full shrink-0"
+                            style={{ backgroundColor: SUBJECT_COLORS[sub] || '#6366f1' }}
+                          />
+                          {sub}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  {!hasCloudSubHistory && localSubHistory.length > 0 && (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-300 leading-relaxed">
+                      Tap <span className="font-bold">Sync now</span> below once so your external KWGT link receives your full subject-line history.
+                    </p>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 {/* Size selector */}
                 <div className="space-y-1.5">
@@ -693,6 +840,13 @@ export function BacklogWidgetFeedCard({
                   className="min-h-[32px] px-2.5 py-1 text-[11px] font-semibold ui-btn-secondary sanctuary-press rounded-lg cursor-pointer"
                 >
                   Large 4×3
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handlePreset('subjects')}
+                  className="min-h-[32px] px-2.5 py-1 text-[11px] font-semibold ui-btn-secondary sanctuary-press rounded-lg cursor-pointer"
+                >
+                  By subject
                 </button>
                 <button
                   type="button"

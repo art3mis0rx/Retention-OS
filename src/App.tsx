@@ -1724,7 +1724,7 @@ export default function App() {
       {/* Desktop Persistent Sidebar (Floating Diamond Glass or Solid Theme Navigation Drawer) */}
       <aside
         aria-label="Sidebar navigation"
-        className="hidden md:flex md:flex-col w-60 shrink-0 sticky top-3 h-[calc(100dvh-1.5rem)] ml-3 my-3 liquid-glass m3-sidebar p-4"
+        className="hidden md:flex md:flex-col w-60 shrink-0 sticky top-3 z-30 md:self-start h-[calc(100dvh-1.5rem)] ml-3 my-3 liquid-glass m3-sidebar p-4"
       >
         <div className="px-2 pt-1 pb-4">
           <button

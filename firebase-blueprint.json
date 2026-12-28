@@ -1056,6 +1056,15 @@
             "maxLength": 20
           }
         },
+        "subHistory": {
+          "type": "array",
+          "description": "Last 30 daily per-subject backlog snapshots encoded as 'YYYY-MM-DD|<Subject>=<count>,...' strings for multi-line subject trend widgets (max 30 items, zero PII).",
+          "items": {
+            "type": "string",
+            "minLength": 11,
+            "maxLength": 400
+          }
+        },
         "createdAt": {
           "type": "string",
           "format": "date-time",

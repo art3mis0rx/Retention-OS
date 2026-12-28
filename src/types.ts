@@ -160,6 +160,7 @@ export interface WidgetFeedRecord {
   topSubject: Subject | '';
   topCount: number;
   history: Array<{ date: string; total: number }>;
+  subHistory?: Array<{ date: string; bySub: Partial<Record<Subject, number>> }>;
   createdAtMs: number | null;
   updatedAtMs: number | null;
 }
