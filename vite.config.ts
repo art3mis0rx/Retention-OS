@@ -98,7 +98,7 @@ function readOrBumpLocalBuildNumber(
 }
 
 function resolveBuildMeta(mode: string) {
-  let baseVersion = '2.4.0';
+  let baseVersion = '2.6.0';
   try {
     const pkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, 'package.json'), 'utf8')) as {
       version?: string;

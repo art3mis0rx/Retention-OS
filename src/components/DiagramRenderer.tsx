@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef } from 'react';
+import { useEffect, useId, useMemo, useRef } from 'react';
 import katex from 'katex';
 import {
   DIAGRAM_COLORS,
@@ -15,7 +15,34 @@ import {
   type StampElement,
   type StampKey,
 } from '../utils/diagram';
-import { parseMathText } from '../utils/math';
+import {
+  hasChemfigCommand,
+  parseMathText,
+  splitChemfigSegments,
+} from '../utils/math';
+import { ChemfigSvg } from './ChemfigSvg';
+
+function DiagramKatexChunk({ latex }: { latex: string }) {
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    try {
+      katex.render(latex, el, {
+        displayMode: false,
+        output: 'html',
+        throwOnError: false,
+        strict: 'ignore',
+        trust: false,
+      });
+    } catch {
+      el.textContent = latex;
+    }
+  }, [latex]);
+
+  return <span ref={ref} />;
+}
 
 export function DiagramLatexSpan({
   text,
@@ -26,55 +53,39 @@ export function DiagramLatexSpan({
   color: string;
   fontSize: number;
 }) {
-  const ref = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    const container = ref.current;
-    if (!container) return;
-    container.textContent = '';
-
+  const segments = useMemo(() => {
     const hasDelims = /\$|\\\(|\\\[|<math\b/.test(text);
-    const segments = hasDelims
-      ? parseMathText(text, false)
-      : [{ type: 'latex' as const, value: text.trim(), display: false }];
-
-    for (const seg of segments) {
-      if (seg.type === 'text') {
-        const span = document.createElement('span');
-        span.textContent = seg.value;
-        container.appendChild(span);
-      } else if (seg.type === 'latex') {
-        const span = document.createElement('span');
-        try {
-          katex.render(seg.value, span, {
-            displayMode: false,
-            output: 'html',
-            throwOnError: false,
-            strict: 'ignore',
-            trust: false,
-          });
-        } catch {
-          span.textContent = seg.value;
-        }
-        container.appendChild(span);
-      } else {
-        const span = document.createElement('span');
-        span.textContent = seg.value;
-        container.appendChild(span);
-      }
+    if (hasDelims) {
+      return parseMathText(text, false);
     }
+    if (hasChemfigCommand(text)) {
+      return splitChemfigSegments(text, false, 'latex');
+    }
+    return [{ type: 'latex' as const, value: text.trim(), display: false }];
   }, [text]);
 
   return (
     <div
-      ref={ref}
-      className="w-full h-full flex items-center justify-center whitespace-nowrap select-none pointer-events-none overflow-visible font-semibold"
+      className="w-full h-full flex items-center justify-center gap-1 whitespace-nowrap select-none pointer-events-none overflow-visible font-semibold"
       style={{
         color,
         fontSize: `${fontSize}px`,
         lineHeight: 1.15,
       }}
-    />
+    >
+      {segments.map((seg, idx) => {
+        if (seg.type === 'text') {
+          return <span key={idx}>{seg.value}</span>;
+        }
+        if (seg.type === 'chemfig') {
+          return <ChemfigSvg key={idx} source={seg.value} display={false} />;
+        }
+        if (seg.type === 'latex') {
+          return <DiagramKatexChunk key={idx} latex={seg.value} />;
+        }
+        return <span key={idx}>{seg.value}</span>;
+      })}
+    </div>
   );
 }
 

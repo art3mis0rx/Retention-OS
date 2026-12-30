@@ -2,16 +2,20 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import katex from 'katex';
 import {
   type SanitizedMathNode,
+  hasChemfigCommand,
   parseMathText,
   parseSanitizedMathML,
+  splitChemfigSegments,
 } from '../utils/math';
+import { ChemfigSvg } from './ChemfigSvg';
 
 interface KatexNodeProps {
   latex: string;
   display: boolean;
+  inlineMiddle?: boolean;
 }
 
-function KatexNode({ latex, display }: KatexNodeProps) {
+function KatexNode({ latex, display, inlineMiddle = false }: KatexNodeProps) {
   const ref = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
@@ -36,7 +40,9 @@ function KatexNode({ latex, display }: KatexNodeProps) {
       className={
         display
           ? 'block my-1.5 overflow-x-auto max-w-full py-0.5'
-          : 'inline-block align-baseline max-w-full overflow-x-auto'
+          : inlineMiddle
+            ? 'inline-flex items-center align-middle max-w-full overflow-x-auto'
+            : 'inline-block align-baseline max-w-full overflow-x-auto'
       }
     />
   );
@@ -92,6 +98,15 @@ interface MathTextProps {
   className?: string;
 }
 
+function hasAdjacentChemfig(
+  segments: ReturnType<typeof parseMathText>,
+  index: number,
+): boolean {
+  const prev = index > 0 ? segments[index - 1] : null;
+  const next = index < segments.length - 1 ? segments[index + 1] : null;
+  return prev?.type === 'chemfig' || next?.type === 'chemfig';
+}
+
 export function MathText({
   text,
   mode = 'prose',
@@ -105,21 +120,24 @@ export function MathText({
   if (!text) return null;
 
   return (
-    <div
-      className={`math-text break-words ${
-        mode === 'formula' ? 'whitespace-pre-wrap' : 'whitespace-pre-wrap'
-      } ${className}`}
-    >
+    <div className={`math-text break-words whitespace-pre-wrap ${className}`}>
       {segments.map((seg, idx) => {
         if (seg.type === 'text') {
           return <React.Fragment key={idx}>{seg.value}</React.Fragment>;
         }
+        if (seg.type === 'chemfig') {
+          return (
+            <ChemfigSvg key={idx} source={seg.value} display={seg.display} />
+          );
+        }
         if (seg.type === 'latex') {
+          const nextToChemfig = hasAdjacentChemfig(segments, idx);
           return (
             <KatexNode
               key={idx}
               latex={seg.value}
-              display={seg.display}
+              display={nextToChemfig ? false : seg.display}
+              inlineMiddle={nextToChemfig}
             />
           );
         }
@@ -138,9 +156,42 @@ export function MathFormula({
   display?: boolean;
   className?: string;
 }) {
+  const hasChemfig = useMemo(() => hasChemfigCommand(latex), [latex]);
+  const segments = useMemo(
+    () => (hasChemfig ? splitChemfigSegments(latex, display, 'latex') : []),
+    [hasChemfig, latex, display],
+  );
+
+  if (!hasChemfig) {
+    return (
+      <span className={`math-text ${className}`}>
+        <KatexNode latex={latex} display={display} />
+      </span>
+    );
+  }
+
   return (
-    <span className={`math-text ${className}`}>
-      <KatexNode latex={latex} display={display} />
+    <span
+      className={`math-text inline-flex flex-wrap items-center gap-x-1 gap-y-1 max-w-full ${
+        display ? 'justify-center my-1.5 py-0.5' : 'align-middle'
+      } ${className}`}
+    >
+      {segments.map((seg, idx) => {
+        if (seg.type === 'chemfig') {
+          return <ChemfigSvg key={idx} source={seg.value} display={false} />;
+        }
+        if (seg.type === 'latex') {
+          return (
+            <KatexNode
+              key={idx}
+              latex={seg.value}
+              display={false}
+              inlineMiddle
+            />
+          );
+        }
+        return <React.Fragment key={idx}>{seg.value}</React.Fragment>;
+      })}
     </span>
   );
 }

@@ -18,6 +18,34 @@ export interface ChangelogRelease {
  */
 export const CHANGELOG: ChangelogRelease[] = [
   {
+    version: '2.6',
+    title: 'Chemical Structures, Subject Trend Widget & Class 9–10',
+    summary:
+      'Native \\chemfig chemical structure rendering inside formulas and notes, a multi-line By subject backlog widget chart, Class 9 & Class 10 seats, a floating desktop sidebar, and a hidden dual-mode Crimson Atelier theme.',
+    items: [
+      {
+        tag: 'New',
+        text: 'Added native \\chemfig{...} chemical structure rendering across formulas, notes, recall cards, and diagrams—supporting single/double/triple bonds, wedges, dotted bonds, unit/absolute/relative angles, branches, rings, sub/superscripts, and inline LaTeX labels such as Sulphonic Acid.',
+      },
+      {
+        tag: 'New',
+        text: 'Added the multi-line "By subject" trend chart to the Backlog widget with per-subject filter chips alongside Bars and Ring views.',
+      },
+      {
+        tag: 'New',
+        text: 'Added Class 9 (Foundation) and Class 10 (Boards) study stream seats across subjects, notifications, and widgets.',
+      },
+      {
+        tag: 'New',
+        text: 'Added a hidden dual-mode Crimson Atelier visual style supporting both Blush Paper light and Crimson dark atmospheres.',
+      },
+      {
+        tag: 'Fixed',
+        text: 'Pinned the desktop sidebar so it floats cleanly in place while scrolling long pages.',
+      },
+    ],
+  },
+  {
     version: '2.5',
     title: 'Lock-Screen Push Notifications & Read Receipts',
     summary:
